@@ -1,6 +1,9 @@
 name: AIM Server Image Publish
 
 on:
+  push:
+    branches: [main]
+    tags: ['v*']
   workflow_call:
     inputs:
       tag:
@@ -18,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: aim-server-image-${{ inputs.tag }}
+  group: aim-server-image-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -32,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Build metadata
         id: meta
@@ -70,9 +73,9 @@ jobs:
       - name: Prepare image tags
         id: tags
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || github.ref_name }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          PUBLISH_LATEST: ${{ github.event_name == 'release' && github.event.release.prerelease == false }}
+          PUBLISH_LATEST: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'release' && github.event.release.prerelease == false) }}
         run: |
           set -euo pipefail
           tag="${TAG}"
@@ -145,7 +148,7 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.tags }}
           build-args: |
-            VERSION=${{ inputs.tag }}
+            VERSION=${{ inputs.tag || github.ref_name }}
             GIT_COMMIT=${{ github.sha }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
           cache-from: type=gha
@@ -160,9 +163,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: false
           outputs: type=oci,dest=/tmp/aim-server-image.tar
-          tags: aim-server:${{ inputs.tag }}
+          tags: aim-server:${{ inputs.tag || github.ref_name }}
           build-args: |
-            VERSION=${{ inputs.tag }}
+            VERSION=${{ inputs.tag || github.ref_name }}
             GIT_COMMIT=${{ github.sha }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
           cache-from: type=gha
@@ -171,7 +174,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.tags.outputs.push != 'true'
         with:
-          name: aim-server-image-oci-${{ inputs.tag }}
+          name: aim-server-image-oci-${{ inputs.tag || github.ref_name }}
           path: /tmp/aim-server-image.tar
           retention-days: 30
           if-no-files-found: error

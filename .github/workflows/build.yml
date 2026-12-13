@@ -1,6 +1,8 @@
 name: AIM Server Build
 
 on:
+  push:
+    branches: [main]
   workflow_call:
     inputs:
       build_docker:
@@ -69,7 +71,7 @@ jobs:
 
   docker:
     name: docker-build
-    if: ${{ inputs.build_docker }}
+    if: ${{ github.event_name == 'push' || inputs.build_docker }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
@@ -246,7 +248,7 @@ jobs:
 
   docker-arm64:
     name: docker-build-arm64
-    if: ${{ inputs.build_docker }}
+    if: ${{ github.event_name == 'push' || inputs.build_docker }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
