@@ -126,7 +126,7 @@ jobs:
             -p 10005:9000 \
             -e MINIO_ROOT_USER=root \
             -e MINIO_ROOT_PASSWORD=openIM123 \
-            minio/minio:RELEASE.2024-01-11T07-46-16Z server /data
+            bitnamilegacy/minio:2025.7.23
       - name: Wait for MinIO
         run: |
           for i in $(seq 1 30); do
@@ -162,7 +162,7 @@ jobs:
       - name: Wait for HTTP listener and container health
         run: |
           for i in $(seq 1 60); do
-            if curl -sS -o /dev/null --max-time 3 http://127.0.0.1:10002/; then
+            if (echo > /dev/tcp/127.0.0.1/10002) >/dev/null 2>&1; then
               echo "API is listening"
               break
             fi
