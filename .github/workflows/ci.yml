@@ -188,7 +188,7 @@ jobs:
             -p 10005:9000 \
             -e MINIO_ROOT_USER=root \
             -e MINIO_ROOT_PASSWORD=openIM123 \
-            minio/minio:RELEASE.2024-01-11T07-46-16Z server /data
+            quay.io/minio/minio:RELEASE.2025-05-24T17-08-30Z server /data
       - name: Wait for MinIO
         run: |
           for i in $(seq 1 30); do

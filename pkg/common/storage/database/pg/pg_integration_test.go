@@ -78,15 +78,22 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate 1: %v", err)
 	}
+	var afterFirst int
+	if err := db.Pool.QueryRow(ctx, "select count(*) from schema_migrations").Scan(&afterFirst); err != nil {
+		t.Fatalf("count migrations after first run: %v", err)
+	}
+	if afterFirst == 0 {
+		t.Fatalf("schema_migrations is empty after first migrate")
+	}
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate 2 (should be no-op): %v", err)
 	}
-	var n int
-	if err := db.Pool.QueryRow(ctx, "select count(*) from schema_migrations").Scan(&n); err != nil {
-		t.Fatalf("count migrations: %v", err)
+	var afterSecond int
+	if err := db.Pool.QueryRow(ctx, "select count(*) from schema_migrations").Scan(&afterSecond); err != nil {
+		t.Fatalf("count migrations after second run: %v", err)
 	}
-	if n != 1 {
-		t.Fatalf("schema_migrations rows=%d, want 1", n)
+	if afterSecond != afterFirst {
+		t.Fatalf("schema_migrations changed on second migrate: before=%d after=%d", afterFirst, afterSecond)
 	}
 }
 
