@@ -125,14 +125,14 @@ jobs:
 
       - name: Log in to Docker Hub
         if: steps.creds.outputs.dockerhub == 'true'
-        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Log in to Aliyun registry
         if: steps.creds.outputs.aliyun == 'true'
-        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ steps.creds.outputs.aliyun_registry }}
           username: ${{ secrets.ALIYUN_USERNAME }}
