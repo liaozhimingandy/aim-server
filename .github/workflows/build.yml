@@ -1,0 +1,331 @@
+name: AIM Server Build
+
+on:
+  workflow_call:
+    inputs:
+      build_docker:
+        description: Build and smoke-test the Docker image
+        required: false
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      build_docker:
+        description: Build and smoke-test the Docker image
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: '0'
+
+jobs:
+  linux:
+    name: linux-${{ matrix.arch }}-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build all cmd services
+        env:
+          VERSION: ${{ github.ref_name }}
+          GIT_COMMIT: ${{ github.sha }}
+          GIT_BRANCH: ${{ github.ref_name }}
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: bash scripts/ci/build-binaries.sh "artifacts/linux-${{ matrix.arch }}/bin" linux "${{ matrix.arch }}"
+      - name: Verify every service entrypoint
+        run: |
+          expected=0
+          while IFS= read -r mainfile; do
+            name="$(basename "$(dirname "$mainfile")")"
+            test -x "artifacts/linux-${{ matrix.arch }}/bin/$name" || { echo "missing $name"; exit 1; }
+            expected=$((expected + 1))
+          done < <(find cmd -type f -name main.go | sort)
+          echo "verified $expected cmd entrypoints"
+          test "$expected" -ge 13
+          test -x "artifacts/linux-${{ matrix.arch }}/tools/linux/${{ matrix.arch }}/check-free-memory"
+          test -x "artifacts/linux-${{ matrix.arch }}/tools/linux/${{ matrix.arch }}/check-component"
+          file "artifacts/linux-${{ matrix.arch }}/bin/aim-api"
+      - name: Metadata and checksum
+        run: bash scripts/ci/write-build-meta.sh "artifacts/linux-${{ matrix.arch }}" linux "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aim-server-${{ github.sha }}-linux-${{ matrix.arch }}
+          path: artifacts/linux-${{ matrix.arch }}
+          retention-days: 14
+          if-no-files-found: error
+
+  docker:
+    name: docker-build
+    if: ${{ inputs.build_docker }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:19.0
+        env:
+          POSTGRES_USER: aim
+          POSTGRES_PASSWORD: aim123
+          POSTGRES_DB: aim
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aim -d aim"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7.0.0
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      kafka:
+        image: apache/kafka:3.9.1
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:19094
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,EXTERNAL://localhost:19094
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+        ports:
+          - 19094:19094
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start MinIO
+        run: |
+          docker run -d --name aim-ci-minio \
+            -p 10005:9000 \
+            -e MINIO_ROOT_USER=root \
+            -e MINIO_ROOT_PASSWORD=openIM123 \
+            minio/minio:RELEASE.2024-01-11T07-46-16Z server /data
+      - name: Wait for MinIO
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:10005/minio/health/live && exit 0
+            sleep 2
+          done
+          docker logs aim-ci-minio
+          exit 1
+      - name: Record build time
+        run: echo "BUILD_TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: |
+            aim-server:ci-${{ github.run_number }}
+            aim-server:${{ github.sha }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            GIT_COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ env.BUILD_TIME }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Prepare CI-only config
+        run: bash scripts/ci/prepare-docker-config.sh artifacts/ci-config
+      - name: Start API container
+        run: |
+          docker run -d --name aim-server-smoke --network host \
+            -v "$PWD/artifacts/ci-config:/openim-server/config:ro" \
+            aim-server:ci-${{ github.run_number }}
+      - name: Wait for HTTP listener and container health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null --max-time 3 http://127.0.0.1:10002/; then
+              echo "API is listening"
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' aim-server-smoke)" != "true" ]; then
+              echo "container exited"
+              docker logs aim-server-smoke
+              exit 1
+            fi
+            sleep 2
+            if [ "$i" = "60" ]; then
+              docker logs aim-server-smoke
+              exit 1
+            fi
+          done
+          healthy=0
+          for i in $(seq 1 60); do
+            status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' aim-server-smoke)"
+            echo "health=$status"
+            if [ "$status" = "healthy" ]; then
+              healthy=1
+              break
+            fi
+            if [ "$status" = "unhealthy" ]; then
+              docker logs aim-server-smoke
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$healthy" != "1" ]; then
+            echo "container did not become healthy"
+            docker logs aim-server-smoke
+            exit 1
+          fi
+          for port in 10001 10002 10140 10170 10200 10220 10240 10260 10280 10300 10320; do
+            ready=0
+            for i in $(seq 1 30); do
+              if (echo > /dev/tcp/127.0.0.1/$port) >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != "1" ]; then
+              echo "service port $port is not listening"
+              docker logs aim-server-smoke
+              exit 1
+            fi
+            echo "port $port is listening"
+          done
+          if docker logs aim-server-smoke 2>&1 | grep -Eiq 'panic:'; then
+            echo "panic found in container logs"
+            docker logs aim-server-smoke
+            exit 1
+          fi
+      - name: Save runnable image
+        if: always()
+        run: |
+          mkdir -p artifacts/docker
+          if docker image inspect aim-server:ci-${{ github.run_number }} >/dev/null 2>&1; then
+            docker save aim-server:ci-${{ github.run_number }} | gzip -9 > artifacts/docker/aim-server-docker-linux-amd64.tar.gz
+            ls -lh artifacts/docker/aim-server-docker-linux-amd64.tar.gz
+          fi
+      - name: Capture logs and remove container
+        if: always()
+        run: |
+          mkdir -p artifacts/docker
+          docker logs aim-server-smoke > artifacts/docker/container.log 2>&1 || true
+          docker inspect aim-server-smoke > artifacts/docker/container-inspect.json 2>&1 || true
+          docker rm -f aim-server-smoke || true
+          docker rm -f aim-ci-minio || true
+          docker image inspect aim-server:ci-${{ github.run_number }} > artifacts/docker/image-inspect.json 2>&1 || true
+      - name: Docker metadata
+        run: bash scripts/ci/write-build-meta.sh artifacts/docker linux amd64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: aim-server-${{ github.sha }}-docker
+          path: artifacts/docker
+          retention-days: 14
+          if-no-files-found: warn
+
+  docker-arm64:
+    name: docker-build-arm64
+    if: ${{ inputs.build_docker }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build linux/arm64 OCI image
+        run: |
+          mkdir -p artifacts/docker-arm64
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg VERSION=${{ github.ref_name }} \
+            --build-arg GIT_COMMIT=${{ github.sha }} \
+            --build-arg BUILD_TIME="$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+            --output type=oci,dest=artifacts/docker-arm64/aim-server-linux-arm64.tar \
+            .
+          test -s artifacts/docker-arm64/aim-server-linux-arm64.tar
+          tar -tf artifacts/docker-arm64/aim-server-linux-arm64.tar > artifacts/docker-arm64/oci-files.txt
+          head -n 20 artifacts/docker-arm64/oci-files.txt
+      - name: Verify arm64 manifest
+        run: |
+          python3 - <<'PY'
+          import json, tarfile
+          with tarfile.open("artifacts/docker-arm64/aim-server-linux-arm64.tar") as tf:
+              manifest = json.load(tf.extractfile("manifest.json"))
+              if not manifest:
+                  raise SystemExit("empty OCI manifest")
+              print("oci manifests:", len(manifest))
+          PY
+      - name: Metadata and checksum
+        run: bash scripts/ci/write-build-meta.sh artifacts/docker-arm64 linux arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aim-server-${{ github.sha }}-docker-arm64
+          path: artifacts/docker-arm64
+          retention-days: 14
+          if-no-files-found: error
+
+  summary:
+    name: build-summary
+    if: always()
+    needs: [linux, docker, docker-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: aim-server-${{ github.sha }}-*
+          path: all-artifacts
+          merge-multiple: true
+      - name: Write summary
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          COMMIT: ${{ github.sha }}
+          VERSION: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          needs = json.loads(os.environ["NEEDS"])
+          ok = sum(1 for v in needs.values() if v["result"] == "success")
+          failed = sum(1 for v in needs.values() if v["result"] == "failure")
+          skipped = sum(1 for v in needs.values() if v["result"] == "skipped")
+          cancelled = sum(1 for v in needs.values() if v["result"] == "cancelled")
+          files = [p for p in pathlib.Path("all-artifacts").rglob("*") if p.is_file()]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("## AIM Server Build Summary\n\n")
+              f.write("| Item | Value |\n|---|---|\n")
+              f.write(f"| Commit | `{os.environ['COMMIT']}` |\n")
+              f.write(f"| Version | `{os.environ['VERSION']}` |\n")
+              f.write(f"| Workflow run | `{os.environ['RUN_ID']}` |\n")
+              f.write(f"| Total jobs | {len(needs)} |\n")
+              f.write(f"| Success | {ok} |\n")
+              f.write(f"| Failure | {failed} |\n")
+              f.write(f"| Skipped | {skipped} |\n")
+              f.write(f"| Cancelled | {cancelled} |\n")
+              f.write(f"| Artifact files | {len(files)} |\n\n")
+              f.write("| Job | Result |\n|---|---|\n")
+              for name, value in needs.items():
+                  f.write(f"| {name} | {value['result']} |\n")
+              f.write("\nSkipped jobs are reported as skipped, never as passed.\n")
+          if failed:
+              raise SystemExit(1)
+          PY

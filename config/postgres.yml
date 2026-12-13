@@ -1,0 +1,14 @@
+# AIM PostgreSQL 19 连接配置。
+# 所有键均可通过环境变量覆盖，覆盖名见下方注释，优先级高于本文件。
+enable: true
+host: 127.0.0.1        # AIMENV_POSTGRES_HOST
+port: 5432             # AIMENV_POSTGRES_PORT
+database: aim          # AIMENV_POSTGRES_DATABASE
+username: aim          # AIMENV_POSTGRES_USERNAME
+password: aim123       # AIMENV_POSTGRES_PASSWORD
+sslMode: disable       # AIMENV_POSTGRES_SSL_MODE
+maxOpenConns: 10       # AIMENV_POSTGRES_MAX_OPEN_CONNS
+maxIdleConns: 2        # AIMENV_POSTGRES_MAX_IDLE_CONNS
+connMaxLifeTime: 30    # AIMENV_POSTGRES_CONN_MAX_LIFE_TIME（单位：分钟）
+connMaxIdleTime: 10    # AIMENV_POSTGRES_CONN_MAX_IDLE_TIME（单位：分钟）
+migrateOnStart: true   # AIMENV_POSTGRES_MIGRATE_ON_START

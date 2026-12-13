@@ -1,0 +1,17 @@
+serviceBinaries:
+  aim-api: 1
+  aim-crontask: 1
+  aim-rpc-user: 1
+  aim-msggateway: 1
+  aim-push: 1
+  aim-msgtransfer: 8
+  aim-rpc-conversation: 1
+  aim-rpc-auth: 1
+  aim-rpc-group: 1
+  aim-rpc-friend: 1
+  aim-rpc-msg: 1
+  aim-rpc-third: 1
+toolBinaries:
+  - check-free-memory
+  - check-component
+maxFileDescriptors: 10000

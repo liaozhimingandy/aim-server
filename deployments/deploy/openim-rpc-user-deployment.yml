@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-rpc-server
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: user-rpc-server
+  template:
+    metadata:
+      labels:
+        app: user-rpc-server
+    spec:
+      containers:
+        - name: user-rpc-server-container
+          image: openim/aim-rpc-user:v3.8.3
+          env:
+            - name: CONFIG_PATH
+              value: "/config"
+            - name: AAIMENV_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aim-redis-secret
+                  key: redis-password
+
+            - name: AAIMENV_KAFKA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aim-kafka-secret
+                  key: kafka-password
+          volumeMounts:
+            - name: aim-config
+              mountPath: "/config"
+              readOnly: true
+          ports:
+            - containerPort: 10320
+            - containerPort: 12320
+      volumes:
+        - name: aim-config
+          configMap:
+            name: aim-config
+

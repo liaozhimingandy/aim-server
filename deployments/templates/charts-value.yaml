@@ -1,0 +1,110 @@
+# Copyright © 2023 OpenIM. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+#This configuration file is used to override the use of the value.yaml variable.
+#Currently, only the configuration with ingressName as nginx is provided.
+#If it is another gateway such as istio or treafik, please modify the corresponding gateway requirements
+
+global:
+  commonRepository: ghcr.io/openimsdk
+  commonTag: "latest"
+  pullPolicy: Always
+
+aim-api:
+  image:
+    repository: ghcr.io/openimsdk/aim-api
+    pullPolicy: Always
+    tag: "latest"
+  ingress:
+    enabled: true
+    className: "nginx"
+    annotations:
+      nginx.ingress.kubernetes.io/use-regex: "true"
+      nginx.ingress.kubernetes.io/rewrite-target: /$2
+    hosts:
+      - host: openim.server.com # your hostname
+        paths:
+          - path: /api(/|$)(.*)
+            pathType: ImplementationSpecific
+    tls:
+      - secretName: webapitls  #your hostname tls
+        hosts:
+          - openim.server.com
+
+aim-msggateway:
+  image:
+    repository: ghcr.io/openimsdk/aim-msggateway
+    tag: "latest"
+    pullPolicy: Always
+  ingress:
+    enabled: true
+    className: "nginx"
+    annotations:
+      nginx.ingress.kubernetes.io/use-regex: "true"
+      nginx.ingress.kubernetes.io/rewrite-target: /$2
+    hosts:
+      - host: openim.server.com # your hostname
+        paths:
+          - path: /msg_gateway(/|$)(.*)
+            pathType: ImplementationSpecific
+    tls:
+      - secretName: webapitls  #your hostname tls
+        hosts:
+          - openim.server.com
+
+aim-msgtransfer:
+  image:
+    repository: ghcr.io/openimsdk/aim-msgtransfer
+    tag: "latest"
+    pullPolicy: Always
+aim-push:
+  image:
+    repository: ghcr.io/openimsdk/aim-push
+    tag: "latest"
+    pullPolicy: Always
+aim-rpc-auth:
+  image:
+    repository: ghcr.io/openimsdk/aim-rpc-auth
+    tag: "latest"
+    pullPolicy: Always
+aim-rpc-conversation:
+  image:
+    repository: ghcr.io/openimsdk/aim-rpc-conversation
+    tag: "latest"
+    pullPolicy: Always
+aim-rpc-friend:
+  image:
+    repository: ghcr.io/openimsdk/aim-rpc-friend
+    tag: "latest"
+    pullPolicy: Always
+aim-rpc-group:
+  image:
+    repository: ghcr.io/openimsdk/aim-rpc-group
+    tag: "latest"
+    pullPolicy: Always
+aim-rpc-msg:
+  image:
+    repository: ghcr.io/openimsdk/aim-rpc-msg
+    tag: "latest"
+    pullPolicy: Always
+aim-rpc-third:
+  image:
+    repository: ghcr.io/openimsdk/aim-rpc-third
+    tag: "latest"
+    pullPolicy: Always
+aim-rpc-user:
+  image:
+    repository: ghcr.io/openimsdk/aim-rpc-user
+    tag: "latest"
+    pullPolicy: Always

@@ -1,0 +1,137 @@
+name: AIM Server Release Build
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+concurrency:
+  group: aim-server-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: validate-tag-and-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Validate tag
+        run: |
+          ref="${RELEASE_TAG}"
+          echo "tag=$ref"
+          if [[ ! "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "tag does not match vX.Y.Z[-suffix]" >&2
+            exit 1
+          fi
+          tag_commit="$(git rev-list -n 1 "$ref")"
+          echo "tag_commit=$tag_commit"
+          test "$tag_commit" = "$GITHUB_SHA"
+      - name: Full tests
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go build ./...
+          go vet ./...
+          go test -count=1 ./...
+
+  integration:
+    name: release-integration-tests
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [validate, integration]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      build_docker: true
+
+  publish-image:
+    name: publish-image
+    needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-image.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
+    secrets: inherit
+
+  release-artifact:
+    name: release-artifact
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: aim-server-${{ github.sha }}-*
+          path: release
+          merge-multiple: false
+      - name: Normalize release layout
+        run: |
+          for dir in release/aim-server-${GITHUB_SHA}-*; do
+            [ -d "$dir" ] || continue
+            platform="${dir#release/aim-server-${GITHUB_SHA}-}"
+            mv "$dir" "release/$platform"
+          done
+          find release -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
+      - name: Generate release checksums and notes
+        run: |
+          find release -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > release/SHA256SUMS
+          {
+            echo "# AIM Server ${RELEASE_TAG}"
+            echo
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Build workflow: \`${{ github.run_id }}\`"
+            echo "- Tag: \`${RELEASE_TAG}\`"
+            echo
+            echo "Artifacts are attached to the GitHub Release as per-platform zip files."
+            echo
+            echo "## Artifacts"
+            find release -mindepth 1 -maxdepth 1 -type d -printf '- `%f`\n' | sort
+          } > release/RELEASE_NOTES_DRAFT.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aim-server-release-${{ env.RELEASE_TAG }}
+          path: release
+          retention-days: 90
+          if-no-files-found: error
+      - name: Install zip
+        run: sudo apt-get update && sudo apt-get install -y zip
+      - name: Package GitHub Release assets
+        run: |
+          mkdir -p release-assets
+          for dir in release/*/; do
+            [ -d "$dir" ] || continue
+            platform="$(basename "$dir")"
+            (cd "$dir" && zip -9 -qr "$GITHUB_WORKSPACE/release-assets/aim-server-${RELEASE_TAG}-${platform}.zip" .)
+          done
+          (cd release-assets && sha256sum *.zip > SHA256SUMS)
+          ls -lh release-assets
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: |
+            release-assets/*.zip
+            release-assets/SHA256SUMS
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

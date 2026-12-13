@@ -1,0 +1,4 @@
+syntax = "proto3";
+package aim.statistics;
+option go_package = "github.com/aim-im/aim-protocol/statistics";
+

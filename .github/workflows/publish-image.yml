@@ -1,0 +1,177 @@
+name: AIM Server Image Publish
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing release tag to build and push
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and push
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aim-server-image-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: aim-server
+
+jobs:
+  publish:
+    name: build-and-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Build metadata
+        id: meta
+        run: echo "build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
+      - name: Detect registry credentials
+        id: creds
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          ALIYUN_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+          ALIYUN_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
+          ALIYUN_USERNAME: ${{ secrets.ALIYUN_USERNAME }}
+          ALIYUN_PASSWORD: ${{ secrets.ALIYUN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          dockerhub=false
+          aliyun=false
+          if [ -n "${DOCKERHUB_USERNAME}" ] && [ -n "${DOCKERHUB_TOKEN}" ]; then
+            dockerhub=true
+          fi
+          if [ -n "${ALIYUN_USERNAME}" ] && [ -n "${ALIYUN_PASSWORD}" ]; then
+            aliyun=true
+          fi
+          echo "dockerhub=$dockerhub" >> "$GITHUB_OUTPUT"
+          echo "aliyun=$aliyun" >> "$GITHUB_OUTPUT"
+          registry="${ALIYUN_REGISTRY:-registry.cn-hangzhou.aliyuncs.com}"
+          registry="${registry%/}"
+          namespace="${ALIYUN_NAMESPACE:-aim}"
+          namespace="${namespace%/}"
+          echo "aliyun_registry=${registry}" >> "$GITHUB_OUTPUT"
+          echo "aliyun_namespace=${namespace}" >> "$GITHUB_OUTPUT"
+          echo "dockerhub=$dockerhub, aliyun=$aliyun"
+
+      - name: Prepare image tags
+        id: tags
+        env:
+          TAG: ${{ inputs.tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          PUBLISH_LATEST: ${{ github.event_name == 'release' && github.event.release.prerelease == false }}
+        run: |
+          set -euo pipefail
+          tag="${TAG}"
+          short_sha="$(git rev-parse --short=12 HEAD)"
+          : > tags.txt
+
+          add_tag() {
+            printf '%s\n' "$1" >> tags.txt
+          }
+
+          if [ "${{ steps.creds.outputs.dockerhub }}" = "true" ]; then
+            add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:${tag}"
+            add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:sha-${short_sha}"
+            if [ "${PUBLISH_LATEST}" = "true" ]; then
+              add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:latest"
+            fi
+          fi
+
+          if [ "${{ steps.creds.outputs.aliyun }}" = "true" ]; then
+            add_tag "${{ steps.creds.outputs.aliyun_registry }}/${{ steps.creds.outputs.aliyun_namespace }}/${IMAGE_NAME}:${tag}"
+            add_tag "${{ steps.creds.outputs.aliyun_registry }}/${{ steps.creds.outputs.aliyun_namespace }}/${IMAGE_NAME}:sha-${short_sha}"
+            if [ "${PUBLISH_LATEST}" = "true" ]; then
+              add_tag "${{ steps.creds.outputs.aliyun_registry }}/${{ steps.creds.outputs.aliyun_namespace }}/${IMAGE_NAME}:latest"
+            fi
+          fi
+
+          {
+            echo "tags<<EOF"
+            cat tags.txt
+            echo "EOF"
+            if [ -s tags.txt ]; then
+              echo "push=true"
+            else
+              echo "push=false"
+            fi
+            echo "short_sha=${short_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ -s tags.txt ]; then
+            echo "Will push to:"
+            cat tags.txt
+          else
+            echo "No registry credentials found; image will be built as an OCI artifact only."
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        if: steps.creds.outputs.dockerhub == 'true'
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to Aliyun registry
+        if: steps.creds.outputs.aliyun == 'true'
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
+        with:
+          registry: ${{ steps.creds.outputs.aliyun_registry }}
+          username: ${{ secrets.ALIYUN_USERNAME }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
+
+      - name: Build and push image
+        if: steps.tags.outputs.push == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ inputs.tag }}
+            GIT_COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build image without credentials
+        if: steps.tags.outputs.push != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+          outputs: type=oci,dest=/tmp/aim-server-image.tar
+          tags: aim-server:${{ inputs.tag }}
+          build-args: |
+            VERSION=${{ inputs.tag }}
+            GIT_COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.tags.outputs.push != 'true'
+        with:
+          name: aim-server-image-oci-${{ inputs.tag }}
+          path: /tmp/aim-server-image.tar
+          retention-days: 30
+          if-no-files-found: error

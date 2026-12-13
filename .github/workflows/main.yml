@@ -1,0 +1,19 @@
+name: AIM Server Main CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aim-server-main-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: main-ci
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml

@@ -1,0 +1,212 @@
+name: AIM Server CI
+
+on:
+  workflow_call:
+  pull_request:
+    branches: [main]
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 19 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aim-server-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CGO_ENABLED: '0'
+  GOFLAGS: -mod=readonly
+
+jobs:
+  go-test:
+    name: go-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download modules
+        run: go mod download
+      - name: Build
+        run: go build ./...
+      - name: Unit tests
+        run: go test -count=1 -coverprofile=coverage.out ./...
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -n 20
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aim-server-coverage-${{ github.run_id }}
+          path: coverage.out
+          retention-days: 7
+          if-no-files-found: warn
+
+  go-vet:
+    name: go-vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go vet ./...
+
+  postgres-integration:
+    name: postgres-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:19.0
+        env:
+          POSTGRES_USER: aim
+          POSTGRES_PASSWORD: aim123
+          POSTGRES_DB: aim
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aim -d aim"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AIM_PG_DSN: postgres://aim:aim123@127.0.0.1:5432/aim?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Wait for PostgreSQL
+        run: |
+          python3 - <<'PY'
+          import socket
+          s = socket.create_connection(("127.0.0.1", 5432), 20)
+          s.close()
+          print("postgres reachable")
+          PY
+      - name: Run PostgreSQL migration and integration tests
+        run: go test -count=1 -v ./pkg/common/storage/database/pg
+
+  redis-integration:
+    name: redis-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7.0.0
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AIM_REDIS_ADDR: 127.0.0.1:16379
+      AIM_REDIS_PASSWORD: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -count=1 -v ./test/integration -run TestRedisRealIntegration
+
+  kafka-integration:
+    name: kafka-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      kafka:
+        image: apache/kafka:3.9.1
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:19094
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,EXTERNAL://localhost:19094
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+        ports:
+          - 19094:19094
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 30
+    env:
+      AIM_KAFKA_ADDR: 127.0.0.1:19094
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Wait for Kafka
+        run: |
+          for i in $(seq 1 30); do
+            (echo > /dev/tcp/127.0.0.1/19094) >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          exit 1
+      - run: go test -count=1 -v ./test/integration -run TestKafkaRealIntegration
+
+  minio-integration:
+    name: minio-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AIM_MINIO_ENDPOINT: 127.0.0.1:10005
+      AIM_MINIO_ACCESS_KEY: root
+      AIM_MINIO_SECRET_KEY: openIM123
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Start MinIO
+        run: |
+          docker run -d --name aim-ci-minio \
+            -p 10005:9000 \
+            -e MINIO_ROOT_USER=root \
+            -e MINIO_ROOT_PASSWORD=openIM123 \
+            minio/minio:RELEASE.2024-01-11T07-46-16Z server /data
+      - name: Wait for MinIO
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:10005/minio/health/live && exit 0
+            sleep 2
+          done
+          docker logs aim-ci-minio
+          exit 1
+      - run: go test -count=1 -v ./test/integration -run TestMinIORealIntegration
+      - name: Remove MinIO
+        if: always()
+        run: docker rm -f aim-ci-minio || true
+
+  build:
+    name: full-build-main
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      build_docker: true
