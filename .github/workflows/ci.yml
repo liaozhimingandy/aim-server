@@ -188,7 +188,7 @@ jobs:
             -p 10005:9000 \
             -e MINIO_ROOT_USER=root \
             -e MINIO_ROOT_PASSWORD=openIM123 \
-            quay.io/minio/minio:RELEASE.2025-05-24T17-08-30Z server /data
+            bitnamilegacy/minio:2025.7.23
       - name: Wait for MinIO
         run: |
           for i in $(seq 1 30); do
