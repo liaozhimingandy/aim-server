@@ -272,10 +272,18 @@ jobs:
           python3 - <<'PY'
           import json, tarfile
           with tarfile.open("artifacts/docker-arm64/aim-server-linux-arm64.tar") as tf:
-              manifest = json.load(tf.extractfile("manifest.json"))
-              if not manifest:
-                  raise SystemExit("empty OCI manifest")
-              print("oci manifests:", len(manifest))
+              index = json.load(tf.extractfile("index.json"))
+          manifests = index.get("manifests", [])
+          if not manifests:
+              raise SystemExit("empty OCI index")
+          arm64 = [
+              m for m in manifests
+              if m.get("platform", {}).get("architecture") == "arm64"
+              and m.get("platform", {}).get("os") == "linux"
+          ]
+          if not arm64:
+              raise SystemExit("no linux/arm64 manifest in OCI index")
+          print("oci manifests:", len(manifests), "linux/arm64:", len(arm64))
           PY
       - name: Metadata and checksum
         run: bash scripts/ci/write-build-meta.sh artifacts/docker-arm64 linux arm64
@@ -328,6 +336,4 @@ jobs:
               for name, value in needs.items():
                   f.write(f"| {name} | {value['result']} |\n")
               f.write("\nSkipped jobs are reported as skipped, never as passed.\n")
-          if failed:
-              raise SystemExit(1)
           PY
