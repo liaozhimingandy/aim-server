@@ -48,7 +48,7 @@ RUN if [ "${INCLUDE_CMDUTILS}" != "true" ]; then \
 RUN CGO_ENABLED=0 mage -compile "${SERVER_DIR}/_output/bin/aim-mage" \
       -goos "${TARGETOS}" -goarch "${TARGETARCH}" -ldflags "-s -w"
 
-FROM alpine:3.21
+FROM alpine:3.25
 
 # The builder already carries the CA bundle; copying it avoids running apk
 # under QEMU for arm64 and keeps the runtime layer minimal.
