@@ -16,22 +16,19 @@ name: AIM Server Image Publish
 
 on:
   push:
-    tags: ['v*']
-  workflow_run:
-    workflows: ["AIM Server Build"]
-    types: [completed]
-    branches: [main]
+    branches: [main, develop]
+    tags: ["**"]
   workflow_call:
     inputs:
       tag:
-        description: Existing release tag to build and push
-        required: true
+        description: Optional release tag to build and push
+        required: false
         type: string
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build and push
-        required: true
+        description: Optional tag override (empty uses current branch/tag)
+        required: false
         type: string
 
 permissions:
@@ -39,18 +36,17 @@ permissions:
   actions: read
 
 concurrency:
-  group: aim-server-image-${{ inputs.tag || github.ref_name }}
+  group: aim-server-image-${{ inputs.tag || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   IMAGE_NAME: aim-server
-  # Main-branch pushes publish amd64 only; tag/manual releases publish multi-arch.
-  PLATFORMS: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name != 'push' && github.event_name != 'workflow_run')) && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+  # Branch pushes publish amd64 only; tag/manual releases publish multi-arch.
+  PLATFORMS: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
 
 jobs:
   build:
     name: build-image
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Only the single-value gate crosses the job boundary; everything else is
@@ -60,11 +56,35 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Compute version
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_TAG}" ]; then
+            raw_tag="${INPUT_TAG}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            raw_tag="${{ github.ref_name }}"
+          else
+            raw_tag=""
+          fi
+          if [ -n "${raw_tag}" ]; then
+            version="${raw_tag#v}"
+          else
+            version="sha-$(git rev-parse --short=6 HEAD)"
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}"
 
       - name: Build metadata
         id: meta
-        run: echo "build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Detect registry credentials
         id: creds
@@ -103,14 +123,13 @@ jobs:
       - name: Prepare image tags
         id: tags
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          IMAGE_TAG: ${{ steps.version.outputs.version }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          PUBLISH_LATEST: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'release' && github.event.release.prerelease == false) }}
           MULTI_ARCH: ${{ env.PLATFORMS == 'linux/amd64,linux/arm64' && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          tag="${TAG}"
           short_sha="$(git rev-parse --short=12 HEAD)"
+          image_tag="${IMAGE_TAG}"
           : > tags.txt
 
           add_tag() {
@@ -118,19 +137,11 @@ jobs:
           }
 
           if [ "${{ steps.creds.outputs.dockerhub }}" = "true" ]; then
-            add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:${tag}"
-            add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:sha-${short_sha}"
-            if [ "${PUBLISH_LATEST}" = "true" ]; then
-              add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:latest"
-            fi
+            add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:${image_tag}"
           fi
 
           if [ "${{ steps.creds.outputs.aliyun }}" = "true" ]; then
-            add_tag "${{ steps.creds.outputs.registry }}/${{ steps.creds.outputs.namespace }}/${IMAGE_NAME}:${tag}"
-            add_tag "${{ steps.creds.outputs.registry }}/${{ steps.creds.outputs.namespace }}/${IMAGE_NAME}:sha-${short_sha}"
-            if [ "${PUBLISH_LATEST}" = "true" ]; then
-              add_tag "${{ steps.creds.outputs.registry }}/${{ steps.creds.outputs.namespace }}/${IMAGE_NAME}:latest"
-            fi
+            add_tag "${{ steps.creds.outputs.registry }}/${{ steps.creds.outputs.namespace }}/${IMAGE_NAME}:${image_tag}"
           fi
 
           if [ -s tags.txt ]; then
@@ -142,44 +153,16 @@ jobs:
             echo "No registry credentials found; image will be built as an archive only."
           fi
           echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
           echo "multi_arch=${MULTI_ARCH}" >> "$GITHUB_OUTPUT"
 
-      - name: Reuse image from AIM Server Build
-        id: reuse
-        if: ${{ github.event_name == 'workflow_run' && steps.tags.outputs.multi_arch == 'false' }}
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: aim-server-${{ github.event.workflow_run.head_sha }}-docker
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: reused-image
-
-      - name: Stage image archive from build artifact
-        id: image
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          source="built"
-          if [ -f reused-image/aim-server-docker-linux-amd64.tar.gz ]; then
-            echo "found image archive from AIM Server Build"
-            gunzip -c reused-image/aim-server-docker-linux-amd64.tar.gz > dist/aim-server-image.tar
-            if tar -tf dist/aim-server-image.tar > /dev/null 2>&1; then
-              echo "reusing image built by AIM Server Build (no rebuild)"
-              source="reused"
-            else
-              echo "::warning::image archive from AIM Server Build is unreadable; rebuilding"
-              rm -f dist/aim-server-image.tar
-            fi
-          fi
-          echo "source=${source}" >> "$GITHUB_OUTPUT"
-          ls -lh dist || true
+      - name: Prepare dist directory
+        run: mkdir -p dist
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.image.outputs.source != 'reused'
 
       - name: Build image archive (linux/amd64, docker load format)
-        if: steps.image.outputs.source != 'reused' && steps.tags.outputs.multi_arch == 'false'
+        if: steps.tags.outputs.multi_arch == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -189,10 +172,10 @@ jobs:
           provenance: false
           sbom: false
           outputs: type=docker,dest=dist/aim-server-image.tar
-          tags: aim-server:${{ inputs.tag || github.ref_name }}
+          tags: aim-server:${{ steps.version.outputs.version }}
           build-args: |
-            VERSION=${{ inputs.tag || github.ref_name }}
-            GIT_COMMIT=${{ github.event.workflow_run.head_sha || github.sha }}
+            VERSION=${{ steps.version.outputs.version }}
+            GIT_COMMIT=${{ steps.meta.outputs.commit_sha }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
           cache-from: type=gha
 
@@ -207,10 +190,10 @@ jobs:
           provenance: false
           sbom: false
           outputs: type=oci,dest=dist/aim-server-image.tar
-          tags: aim-server:${{ inputs.tag || github.ref_name }}
+          tags: aim-server:${{ steps.version.outputs.version }}
           build-args: |
-            VERSION=${{ inputs.tag || github.ref_name }}
-            GIT_COMMIT=${{ github.event.workflow_run.head_sha || github.sha }}
+            VERSION=${{ steps.version.outputs.version }}
+            GIT_COMMIT=${{ steps.meta.outputs.commit_sha }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
           cache-from: type=gha
 
@@ -253,11 +236,10 @@ jobs:
           ALIYUN: ${{ steps.creds.outputs.aliyun }}
           REGISTRY: ${{ steps.creds.outputs.registry }}
           NAMESPACE: ${{ steps.creds.outputs.namespace }}
-          SOURCE: ${{ steps.image.outputs.source }}
           IMAGE_BYTES: ${{ steps.report.outputs.image_bytes }}
           LAYERS: ${{ steps.report.outputs.layers }}
           PLATFORMS: ${{ env.PLATFORMS }}
-          IMAGE_TAG: ${{ inputs.tag || github.ref_name }}
+          IMAGE_TAG: ${{ steps.tags.outputs.image_tag }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -274,7 +256,6 @@ jobs:
               "aliyun": os.environ["ALIYUN"] == "true",
               "registry": os.environ["REGISTRY"],
               "namespace": os.environ["NAMESPACE"],
-              "source": os.environ["SOURCE"],
               "image_bytes": int(os.environ["IMAGE_BYTES"] or 0),
               "layers": os.environ["LAYERS"],
               "tags": tags,
@@ -297,7 +278,7 @@ jobs:
         if: always()
         env:
           SHORT_SHA: ${{ steps.tags.outputs.short_sha }}
-          SOURCE: ${{ steps.image.outputs.source }}
+          IMAGE_TAG: ${{ steps.tags.outputs.image_tag }}
           PUSH_ENABLED: ${{ steps.tags.outputs.push }}
           MULTI_ARCH: ${{ steps.tags.outputs.multi_arch }}
           PLATFORMS: ${{ env.PLATFORMS }}
@@ -308,10 +289,10 @@ jobs:
           {
             echo "## 镜像构建结果"
             echo ""
+            echo "- 镜像标签：\`${IMAGE_TAG:-unknown}\`"
             echo "- 提交：\`${SHORT_SHA:-unknown}\`"
             echo "- 平台：\`${PLATFORMS}\`"
             echo "- 架构数：$([ "${MULTI_ARCH}" = "true" ] && echo 多架构 || echo 单架构)"
-            echo "- 来源：$([ "${SOURCE}" = "reused" ] && echo '复用 AIM Server Build 产物（未重复构建）' || echo '本次构建')"
             echo "- 镜像层数：${LAYERS:-unknown}"
             echo "- 归档大小：$([ -n "${IMAGE_BYTES:-}" ] && numfmt --to=iec "$IMAGE_BYTES" || echo unknown)"
             echo "- 待推送：${PUSH_ENABLED}"
@@ -350,7 +331,6 @@ jobs:
               f.write("namespace=%s\n" % m["namespace"])
               f.write("short_sha=%s\n" % m["short_sha"])
               f.write("image_tag=%s\n" % m["tag"])
-              f.write("source=%s\n" % m["source"])
               f.write("platforms=%s\n" % m["platforms"])
               f.write("tags<<__EOF__\n%s\n__EOF__\n" % "\n".join(m["tags"]))
           PY
@@ -536,7 +516,6 @@ jobs:
           PLATFORMS: ${{ steps.meta.outputs.platforms }}
           LAYERS: ${{ steps.load.outputs.layers }}
           FAILURES: ${{ steps.push.outputs.failures }}
-          SOURCE: ${{ steps.meta.outputs.source }}
           PUSH_RESULT: ${{ steps.push.outcome }}
         run: |
           set -euo pipefail
@@ -546,7 +525,6 @@ jobs:
             echo "- 版本：\`${IMAGE_TAG:-unknown}\`"
             echo "- 提交：\`${SHORT_SHA:-unknown}\`"
             echo "- 架构：\`${PLATFORMS:-unknown}\`"
-            echo "- 镜像来源：$([ "${SOURCE}" = "reused" ] && echo '复用 AIM Server Build 产物' || echo '本次构建')"
             echo "- 镜像层数：${LAYERS:-unknown}"
             echo "- 推送结果：${PUSH_RESULT}（失败数 ${FAILURES:-0}）"
             echo "- Docker Hub：${DOCKERHUB_ENABLED:-false}"
