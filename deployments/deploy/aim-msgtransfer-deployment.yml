@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aim-msgtransfer-server
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: aim-msgtransfer-server
+  template:
+    metadata:
+      labels:
+        app: aim-msgtransfer-server
+    spec:
+      containers:
+        - name: aim-msgtransfer-container
+          image: aim/aim-msgtransfer:v26.12.0-beta
+          env:
+            - name: CONFIG_PATH
+              value: "/config"
+            - name: AAIMENV_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aim-redis-secret
+                  key: redis-password
+
+            - name: AAIMENV_KAFKA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aim-kafka-secret
+                  key: kafka-password
+          volumeMounts:
+            - name: aim-config
+              mountPath: "/config"
+              readOnly: true
+          ports:
+            - containerPort: 12020
+      volumes:
+        - name: aim-config
+          configMap:
+            name: aim-config
+

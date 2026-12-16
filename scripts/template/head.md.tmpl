@@ -1,0 +1,23 @@
+## AIM Server {{ .Tag }}
+
+Release: {{ .Tag }}
+
+Commit: {{ .ShortCommit }}
+
+Download: [{{ .ReleaseURL }}]({{ .ReleaseURL }})
+
+### 变更
+
+请查看完整 CHANGELOG：
+
+https://github.com/{{ .Env.USERNAME }}/{{ .ProjectName }}/blob/main/CHANGELOG/CHANGELOG.md
+
+### 产物
+
+- Linux amd64 / arm64 服务端二进制
+- 多架构容器镜像
+- 校验文件与构建元数据
+
+### 说明
+
+AIM Server 以 Go 服务端为生产基线。部署、配置与兼容性说明见仓库 `docs/`。

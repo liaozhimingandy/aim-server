@@ -1,0 +1,71 @@
+# Standalone monitoring stack for AIM.
+# Run this separately from the AIM application stack:
+#   cd deploy/monitoring && docker compose up -d
+#
+# Prometheus scrapes AIM metrics ports defined in ../../config/prometheus.yml.
+# All services use host networking, so 127.0.0.1 in that file points at the AIM
+# host. If monitoring runs on another machine, edit the targets in that file.
+name: aim-monitoring
+
+services:
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v2.45.6}
+    container_name: aim-prometheus
+    restart: always
+    user: root
+    volumes:
+      - ../../config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../config/instance-down-rules.yml:/etc/prometheus/instance-down-rules.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.listen-address=:${PROMETHEUS_PORT:-19091}'
+    network_mode: host
+
+  alertmanager:
+    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager:v0.27.0}
+    container_name: aim-alertmanager
+    restart: always
+    volumes:
+      - ../../config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../../config/email.tmpl:/etc/alertmanager/email.tmpl:ro
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--web.listen-address=:${ALERTMANAGER_PORT:-19093}'
+    network_mode: host
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:11.0.1}
+    container_name: aim-grafana
+    restart: always
+    user: root
+    environment:
+      - GF_SECURITY_ALLOW_EMBEDDING=true
+      - GF_SESSION_COOKIE_SAMESITE=none
+      - GF_SESSION_COOKIE_SECURE=true
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+      - GF_SERVER_HTTP_PORT=${GRAFANA_PORT:-13000}
+    volumes:
+      - grafana-data:/var/lib/grafana
+    network_mode: host
+
+  node-exporter:
+    image: ${NODE_EXPORTER_IMAGE:-prom/node-exporter:v1.7.0}
+    container_name: aim-node-exporter
+    restart: always
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+      - '--web.listen-address=:${NODE_EXPORTER_PORT:-19100}'
+    network_mode: host
+
+volumes:
+  prometheus-data:
+  grafana-data:

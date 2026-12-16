@@ -1,0 +1,16 @@
+# AIM 唯一对象存储配置：标准 S3 协议。
+# 当前部署使用 RustFS；更换其他 S3 兼容服务只需修改本文件或对应环境变量。
+provider: s3
+# 服务端访问对象存储的内部地址
+endpoint: http://localhost:10005
+# 客户端访问预签名 URL 使用的公网地址；留空则复用 endpoint
+publicEndpoint: http://localhost:10005
+region: us-east-1
+bucket: aim
+accessKeyID: root
+# 对象存储密钥必须通过环境变量 AIMENV_OBJECT_STORAGE_SECRETACCESSKEY 注入。
+# 仓库、镜像与日志中都不允许出现真实密钥；缺失时服务启动即失败。
+secretAccessKey: ""
+# RustFS/Ceph 等非 AWS 服务通常需要 path-style
+forcePathStyle: true
+publicRead: false

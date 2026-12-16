@@ -1,0 +1,12 @@
+AIM Server
+Version: 0.1.0
+Baseline commit: 649c17437e09bf400dd0462ad14948cf7502fb56
+Baseline upstream: OpenIM Server 3.8.3 (commit 865bb895), Apache License 2.0
+
+Copyright (c) AIM Project contributors.
+Portions of this software are derived from OpenIM Server
+(https://github.com/openimsdk/open-im-server) and remain subject to
+the Apache License 2.0 and their original copyright notices.
+
+This NOTICE does not relicense derived source code. See LICENSE,
+docs/LEGAL_AND_LICENSES.md and docs/UPSTREAM_PROVENANCE.md.

@@ -1,0 +1,44 @@
+# AIM RPC 整合容器（7 个 RPC 合并为 1 个容器）
+#
+# 与原部署的关系：
+#   - 仅整合 auth/user/friend/group/conversation/msg/third 七个 RPC
+#   - aim-api / msggateway / msgtransfer / push / crontask 仍独立运行（本轮不动）
+#   - 七 RPC 的端口（10402-10408）、服务名、gRPC 接口、静态服务发现机制全部保持不变
+#   - 宿主侧静态服务发现地址仍是 127.0.0.1:1040x，通过发布端口直接命中容器
+#
+# 镜像由 build.ps1 离线构建（本机 alpine:latest + 交叉编译静态二进制），这里只引用镜像。
+#
+# 网络说明：
+#   - 容器使用 bridge 网络（yourim-p06_default），与 Mongo/Redis/Kafka/RustFS 同网；
+#   - Mongo/Redis 走 docker 网关 172.18.0.1 的发布端口；
+#   - Kafka 的 advertised listener 固定为 127.0.0.1:19194（不改 Kafka 部署），
+#     容器内由内置 relay 把 127.0.0.1:19194 转发到 172.18.0.1:19194，从而打通消息链路。
+
+services:
+  aim-rpc-all:
+    image: aim/aim-rpc-all:0.7-c
+    container_name: aim-rpc-all
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    ports:
+      - "10402-10408:10402-10408"
+    networks:
+      - yourim-p06_default
+    volumes:
+      # 各 RPC 独立日志落到宿主机，便于沿用现有排查习惯
+      - ./logs:/aim/logs
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+networks:
+  yourim-p06_default:
+    external: true

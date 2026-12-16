@@ -1,0 +1,13 @@
+[Unit]
+Description=${SERVER_NAME} for AIM
+Documentation=https://github.com/liaozhimingandy/aim-server/blob/main/deployment/README.md
+
+[Service]
+WorkingDirectory=${AIM_DATA_DIR}
+ExecStart=${AIM_INSTALL_DIR}/${SERVER_NAME} -c ${AIM_CONFIG_DIR}
+Restart=always
+RestartSec=5
+StartLimitInterval=0
+
+[Install]
+WantedBy=multi-user.target

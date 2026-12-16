@@ -1,0 +1,108 @@
+name: aim-server
+
+# 只部署 AIM Server。PostgreSQL / Redis / Kafka / RustFS 由外部独立部署，
+# 地址和凭证全部通过同目录下的 .env 注入，不在本文件里启动任何中间件。
+services:
+  aim-server:
+    image: ${AIM_SERVER_IMAGE:-registry.cn-hangzhou.aliyuncs.com/aim/aim-server:main}
+    container_name: ${AIM_SERVER_CONTAINER_NAME:-aim-server}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    working_dir: /aim-server
+    # 镜像默认 ENTRYPOINT 已经是配置渲染脚本，这里不再覆盖或挂载。
+
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+
+      # PostgreSQL
+      POSTGRES_HOST: ${POSTGRES_HOST:?请在 .env 中设置 POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-aim}
+      POSTGRES_USERNAME: ${POSTGRES_USERNAME:-aim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      POSTGRES_SSL_MODE: ${POSTGRES_SSL_MODE:-disable}
+      POSTGRES_MAX_OPEN_CONNS: ${POSTGRES_MAX_OPEN_CONNS:-10}
+      POSTGRES_MAX_IDLE_CONNS: ${POSTGRES_MAX_IDLE_CONNS:-2}
+      POSTGRES_CONN_MAX_LIFE_TIME: ${POSTGRES_CONN_MAX_LIFE_TIME:-30}
+      POSTGRES_CONN_MAX_IDLE_TIME: ${POSTGRES_CONN_MAX_IDLE_TIME:-10}
+      POSTGRES_MIGRATE_ON_START: ${POSTGRES_MIGRATE_ON_START:-true}
+
+      # Redis
+      REDIS_ADDRESS: ${REDIS_ADDRESS:?请在 .env 中设置 REDIS_ADDRESS}
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_MODE: ${REDIS_MODE:-standalone}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_MAX_RETRY: ${REDIS_MAX_RETRY:-10}
+      REDIS_POOL_SIZE: ${REDIS_POOL_SIZE:-100}
+
+      # Kafka
+      KAFKA_ADDRESS: ${KAFKA_ADDRESS:?请在 .env 中设置 KAFKA_ADDRESS}
+      KAFKA_USERNAME: ${KAFKA_USERNAME:-}
+      KAFKA_PASSWORD: ${KAFKA_PASSWORD:-}
+      KAFKA_PRODUCER_ACK: ${KAFKA_PRODUCER_ACK:-}
+      KAFKA_COMPRESS_TYPE: ${KAFKA_COMPRESS_TYPE:-none}
+      KAFKA_TO_REDIS_TOPIC: ${KAFKA_TO_REDIS_TOPIC:-toRedis}
+      KAFKA_TO_PG_TOPIC: ${KAFKA_TO_PG_TOPIC:-toPG}
+      KAFKA_TO_DLQ_TOPIC: ${KAFKA_TO_DLQ_TOPIC:-toPG.dlq}
+      KAFKA_TO_PUSH_TOPIC: ${KAFKA_TO_PUSH_TOPIC:-toPush}
+      KAFKA_TO_OFFLINE_PUSH_TOPIC: ${KAFKA_TO_OFFLINE_PUSH_TOPIC:-toOfflinePush}
+      KAFKA_TO_REDIS_GROUP_ID: ${KAFKA_TO_REDIS_GROUP_ID:-redis}
+      KAFKA_TO_PG_GROUP_ID: ${KAFKA_TO_PG_GROUP_ID:-aim-pg}
+      KAFKA_TO_PUSH_GROUP_ID: ${KAFKA_TO_PUSH_GROUP_ID:-push}
+      KAFKA_TO_OFFLINE_PUSH_GROUP_ID: ${KAFKA_TO_OFFLINE_PUSH_GROUP_ID:-push}
+      KAFKA_TLS_ENABLE: ${KAFKA_TLS_ENABLE:-false}
+      KAFKA_TLS_CA_CRT: ${KAFKA_TLS_CA_CRT:-}
+      KAFKA_TLS_CLIENT_CRT: ${KAFKA_TLS_CLIENT_CRT:-}
+      KAFKA_TLS_CLIENT_KEY: ${KAFKA_TLS_CLIENT_KEY:-}
+      KAFKA_TLS_CLIENT_KEY_PWD: ${KAFKA_TLS_CLIENT_KEY_PWD:-}
+      KAFKA_TLS_INSECURE_SKIP_VERIFY: ${KAFKA_TLS_INSECURE_SKIP_VERIFY:-false}
+
+      # RustFS / 任意 S3 兼容对象存储
+      S3_ENDPOINT: ${S3_ENDPOINT:?请在 .env 中设置 S3_ENDPOINT}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-aim}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?请在 .env 中设置 S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?请在 .env 中设置 S3_SECRET_KEY}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_PUBLIC_READ: ${S3_PUBLIC_READ:-false}
+
+      # AIM 自身
+      SHARE_SECRET: ${SHARE_SECRET:?请在 .env 中设置 SHARE_SECRET}
+      IM_ADMIN_USER_ID: ${IM_ADMIN_USER_ID:-imAdmin}
+
+      # 日志
+      LOG_LEVEL: ${LOG_LEVEL:-6}
+      LOG_JSON: ${LOG_JSON:-false}
+
+    ports:
+      - "${AIM_API_BIND_ADDR:-0.0.0.0}:${AIM_API_PORT:-10002}:10002"
+      - "${AIM_WS_BIND_ADDR:-0.0.0.0}:${AIM_WS_PORT:-10001}:10001"
+
+    volumes:
+      - ./logs:/aim-server/logs
+
+    # 依赖服务与 AIM 在同一台宿主机时使用 host.docker.internal；
+    # 在其他机器时，请把 .env 中的地址改成对应 IP/域名。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 10002 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"

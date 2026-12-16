@@ -1,0 +1,106 @@
+# AIM Server image.
+# Build stage uses the repository's real cmd entrypoints; runtime only carries
+# the compiled binaries and a precompiled mage launcher. No Go toolchain or
+# module cache is shipped in the final image.
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+RUN apk add --no-cache bash git ca-certificates
+
+ENV SERVER_DIR=/aim-server
+WORKDIR /src
+
+# Download dependencies before copying the full source so source edits do not
+# invalidate the expensive module layer. The module/build caches are BuildKit
+# cache mounts, so they are not shipped in the final image.
+COPY go.mod go.sum ./
+# The main module has local replace directives, so their go.mod files must be
+# present before dependency resolution. Copy only these small module trees;
+# the rest of the source is copied after the download layer.
+COPY third_party/aim-gomake ./third_party/aim-gomake
+COPY third_party/aim-protocol ./third_party/aim-protocol
+COPY third_party/aim-tools ./third_party/aim-tools
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go install github.com/magefile/mage@v1.15.0
+COPY . .
+
+ARG VERSION=dev
+ARG GIT_COMMIT=unknown
+ARG GIT_BRANCH=unknown
+ARG BUILD_TIME=unknown
+ENV VERSION=${VERSION} GIT_COMMIT=${GIT_COMMIT} GIT_BRANCH=${GIT_BRANCH} BUILD_DATE=${BUILD_TIME}
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    bash scripts/ci/build-binaries.sh "${SERVER_DIR}/_output/bin/platforms/${TARGETOS}/${TARGETARCH}" "${TARGETOS}" "${TARGETARCH}"
+# aim-cmdutils is an operator CLI, not one of the services in start-config.yml.
+# The runtime image copies only the services and tools listed in
+# start-config.yml (one layer each, see below). Take the CLI from the
+# linux-<arch> build artifact instead of shipping it inside every image.
+RUN rm -f "${SERVER_DIR}/_output/bin/platforms/${TARGETOS}/${TARGETARCH}/aim-cmdutils"
+RUN CGO_ENABLED=0 mage -compile "${SERVER_DIR}/_output/bin/aim-mage" \
+      -goos "${TARGETOS}" -goarch "${TARGETARCH}" -ldflags "-s -w"
+
+FROM alpine:3.21
+
+# The builder already carries the CA bundle; copying it avoids running apk
+# under QEMU for arm64 and keeps the runtime layer minimal.
+COPY --from=builder /etc/ssl /etc/ssl
+
+ENV SERVER_DIR=/aim-server
+WORKDIR $SERVER_DIR
+
+# Each service binary is copied as its own layer on purpose.
+# A single ~840MB layer can only be uploaded as one blob on a single stream, so
+# `docker push` to a high-latency registry crawls and cannot be retried per
+# chunk. One layer per binary lets the registry client upload up to
+# max-concurrent-uploads blobs in parallel and resume per layer after a failure.
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG OUTPUT_DIR=/aim-server/_output
+ARG SERVICE_DIR=${OUTPUT_DIR}/bin/platforms/${TARGETOS}/${TARGETARCH}
+
+COPY --from=builder ${OUTPUT_DIR}/bin/aim-mage ${OUTPUT_DIR}/bin/aim-mage
+COPY --from=builder ${SERVICE_DIR}/aim-api ${SERVICE_DIR}/aim-api
+COPY --from=builder ${SERVICE_DIR}/aim-crontask ${SERVICE_DIR}/aim-crontask
+COPY --from=builder ${SERVICE_DIR}/aim-msggateway ${SERVICE_DIR}/aim-msggateway
+COPY --from=builder ${SERVICE_DIR}/aim-msgtransfer ${SERVICE_DIR}/aim-msgtransfer
+COPY --from=builder ${SERVICE_DIR}/aim-push ${SERVICE_DIR}/aim-push
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-auth ${SERVICE_DIR}/aim-rpc-auth
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-conversation ${SERVICE_DIR}/aim-rpc-conversation
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-friend ${SERVICE_DIR}/aim-rpc-friend
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-group ${SERVICE_DIR}/aim-rpc-group
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-msg ${SERVICE_DIR}/aim-rpc-msg
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-third ${SERVICE_DIR}/aim-rpc-third
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-user ${SERVICE_DIR}/aim-rpc-user
+COPY --from=builder ${OUTPUT_DIR}/bin/tools/${TARGETOS}/${TARGETARCH}/check-free-memory ${OUTPUT_DIR}/bin/tools/${TARGETOS}/${TARGETARCH}/check-free-memory
+COPY --from=builder ${OUTPUT_DIR}/bin/tools/${TARGETOS}/${TARGETARCH}/check-component ${OUTPUT_DIR}/bin/tools/${TARGETOS}/${TARGETARCH}/check-component
+COPY --from=builder /src/config $SERVER_DIR/config
+COPY --from=builder /src/start-config.yml $SERVER_DIR/start-config.yml
+
+# 镜像默认启动入口：把环境变量渲染成 YAML 配置后再拉起全部服务。
+# 这样 docker run --env-file .env <image> 一条命令即可启动，不需要挂载脚本或配置。
+COPY deploy/standalone/entrypoint.sh /opt/aim/entrypoint.sh
+RUN chmod 0755 /opt/aim/entrypoint.sh
+
+ARG VERSION=dev
+ARG GIT_COMMIT=unknown
+ARG BUILD_TIME=unknown
+LABEL org.opencontainers.image.title="aim-server" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.created="${BUILD_TIME}"
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+  CMD nc -z 127.0.0.1 10002 || exit 1
+
+# API 与 WebSocket Gateway
+EXPOSE 10002 10001
+
+# 默认入口自带配置渲染；传参数时脚本会直接 exec 该命令，便于排查。
+ENTRYPOINT ["/opt/aim/entrypoint.sh"]

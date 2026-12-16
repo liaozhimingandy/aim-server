@@ -1,0 +1,179 @@
+# AIM Offline Deployment Design
+
+## 1. Base Images
+
+Below are the base images and their versions you'll need:
+
+- [ ] bitnami/kafka:3.5.1
+- [ ] redis:7.0.0
+- [ ] postgres:19.0
+- [ ] bitnami/zookeeper:3.8
+- [ ] rustfs/rustfs:1.0.7
+
+> [!IMPORTANT]
+> It is important to note that AIM removed mysql components from versions v3.5.0 (release-v3.5) and above, so mysql can be deployed without this requirement or above
+
+**If you need to install more IM components or monitoring products：**
+
+AIM:
+
+> [!TIP]
+> If you need to install more IM components or monitoring products [images.md](https://github.com/liaozhimingandy/aim-server/blob/main/docs/contrib/images.md)
+
+- [ ] ghcr.io/aimsdk/aim-web:<version-name>
+- [ ] ghcr.io/aimsdk/aim-admin:<version-name>
+- [ ] ghcr.io/aimsdk/aim-chat:<version-name>
+- [ ] ghcr.io/aimsdk/aim-server:<version-name>
+
+
+Monitoring:
+
+- [ ] prom/prometheus：v2.48.1
+- [ ] prom/alertmanager：v0.23.0
+- [ ] grafana/grafana：10.2.2
+- [ ] bitnami/node-exporter：1.7.0
+
+
+Use the following commands to pull these base images:
+
+```bash
+docker pull bitnami/kafka:3.5.1
+docker pull redis:7.0.0
+docker pull postgres:19.0
+docker pull mariadb:10.6
+docker pull bitnami/zookeeper:3.8
+docker pull rustfs/rustfs:1.0.7
+```
+
+If you need to install more IM components or monitoring products:
+
+```bash
+docker pull prom/prometheus:v2.48.1
+docker pull prom/alertmanager:v0.23.0
+docker pull grafana/grafana:10.2.2
+docker pull bitnami/node-exporter:1.7.0
+```
+
+## 2. AIM Images
+
+**For detailed understanding of version management and storage of AIM and Chat**: [version.md](https://github.com/liaozhimingandy/aim-server/blob/main/docs/contrib/version.md)
+
+### AIM Image
+
+- Get image version info: [images.md](https://github.com/liaozhimingandy/aim-server/blob/main/docs/contrib/images.md)
+- Depending on the required version, execute the following command:
+
+```bash
+docker pull ghcr.io/aimsdk/aim-server:<version-name>
+```
+
+### Chat Image
+
+- Execute the following command to pull the image:
+
+```bash
+docker pull ghcr.io/aimsdk/aim-chat:<version-name>
+```
+
+### Web Image
+
+- Execute the following command to pull the image:
+
+```bash
+docker pull ghcr.io/aimsdk/aim-web:<version-name>
+```
+
+### Admin Image
+
+- Execute the following command to pull the image:
+
+```bash
+docker pull ghcr.io/aimsdk/aim-admin:<version-name>
+```
+
+
+## 3. Image Storage Selection
+
+**Repositories**:
+
+- Alibaba Cloud: `registry.cn-hangzhou.aliyuncs.com/aimsdk/aim-server`
+- Docker Hub: `aim/aim-server`
+
+**Version Selection**:
+
+- Stable: e.g. release-v3.2 (or 3.1, 3.3)
+- Latest: latest
+- Latest of main: main
+
+## 4. Version Selection
+
+You can select from the following versions:
+
+- Stable: e.g. release-v3.2
+- Latest: latest
+- Latest from main branch: main
+
+## 5. Offline Deployment Steps
+
+1. **Pull images**: Execute the above `docker pull` commands to pull all required images locally.
+2. **Save images**:
+
+```bash
+docker save -o <tar-file-name>.tar <image-name>
+```
+
+If you want to save all the images, use the following command:
+
+```bash
+docker save -o <tar-file-name>.tar $(docker images -q)
+```
+
+3. **Fetch code**: Clone the repository:
+
+```bash
+git clone https://github.com/liaozhimingandy/aim-docker.git
+```
+
+Or download the code from [Releases](https://github.com/liaozhimingandy/aim-docker/releases/).
+
+> Because of the difference between win and linux newlines, please do not clone the repository with win and then synchronize scp to linux.
+
+4. **Transfer files**: Use `scp` to transfer all images and code to the intranet server.
+
+```bash
+scp <tar-file-name>.tar user@remote-ip:/path/on/remote/server
+```
+
+Or choose other transfer methods such as a hard drive.
+
+5. **Import images**: On the intranet server:
+
+```bash
+docker load -i <tar-file-name>.tar
+```
+
+Import directly with shortcut commands:
+
+```bash
+for i in `ls ./`;do docker load -i $i;done
+```
+
+6. **Deploy**: Navigate to the `aim-docker` repository directory and follow the [README guide](https://github.com/liaozhimingandy/aim-docker) for deployment.
+
+7. **Deploy using docker compose**:
+
+```bash
+export AIM_IP="your ip" # Set Ip
+make init # Init config
+docker compose up -d # Deployment
+docker compose ps # Verify
+```
+
+> **Note**: If you're using a version of Docker prior to 20, make sure you've installed `docker-compose`.
+
+## 6. Reference Links
+
+- [aimsdk Issue #432](https://github.com/liaozhimingandy/aim-server/issues/432)
+- [Notion Link](https://nsddd.notion.site/435ee747c0bc44048da9300a2d745ad3?pvs=25)
+- [aimsdk Issue #474](https://github.com/liaozhimingandy/aim-server/issues/474)
+

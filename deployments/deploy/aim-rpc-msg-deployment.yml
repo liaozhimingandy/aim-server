@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: msg-rpc-server
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: msg-rpc-server
+  template:
+    metadata:
+      labels:
+        app: msg-rpc-server
+    spec:
+      containers:
+        - name: msg-rpc-server-container
+          image: aim/aim-rpc-msg:v26.12.0-beta
+          env:
+            - name: CONFIG_PATH
+              value: "/config"
+            - name: AAIMENV_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aim-redis-secret
+                  key: redis-password
+
+            - name: AAIMENV_KAFKA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aim-kafka-secret
+                  key: kafka-password
+          volumeMounts:
+            - name: aim-config
+              mountPath: "/config"
+              readOnly: true
+          ports:
+            - containerPort: 10280
+            - containerPort: 12280
+      volumes:
+        - name: aim-config
+          configMap:
+            name: aim-config
+

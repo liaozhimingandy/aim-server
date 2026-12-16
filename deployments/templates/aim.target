@@ -1,0 +1,7 @@
+[Unit]
+Description=Unified target for AIM servers
+Requires=aim-api.service aim-push.service aim-rpc-group.service aim-crontask.service aim-rpc-auth.service aim-rpc-msg.service aim-msggateway.service aim-rpc-conversation.service aim-rpc-third.service aim-msgtransfer.service aim-rpc-friend.service aim-rpc-user.service
+After=aim-api.service aim-push.service aim-rpc-group.service aim-crontask.service aim-rpc-auth.service aim-rpc-msg.service aim-msggateway.service aim-rpc-conversation.service aim-rpc-third.service aim-msgtransfer.service aim-rpc-friend.service aim-rpc-user.service
+
+[Install]
+WantedBy=multi-user.target

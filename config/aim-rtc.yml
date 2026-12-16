@@ -1,0 +1,55 @@
+# AIM 通话（RTC）配置。服务端是唯一签发 LiveKit Token 的一方，
+# LiveKit API Secret 只允许出现在服务端配置里，客户端永远不接触。
+enable: true
+# 下发给浏览器的 LiveKit 信号地址。浏览器跑在用户本机，因此用 127.0.0.1。
+# 容器的 aim-api 只负责签发 Token，不需要自己连 LiveKit。
+livekitURL: ws://192.168.0.105:7880
+# 服务端回收 Room 时调用 LiveKit RoomService 的内部地址（容器内访问宿主端口）。
+# 留空则从 livekitURL 推导，但 ws:// 推导出的地址在容器内不可达，生产请显式配置。
+livekitAPIURL: http://host.docker.internal:7880
+livekitAPIKey: devkey
+# LiveKit API Secret 只能通过环境变量 AIMENV_AIM_RTC_LIVEKITAPISECRET 注入，
+# 仓库内不保存任何真实密钥。缺失时 aim-api 会在启动阶段直接失败，不会退回默认值。
+livekitAPISecret: ""
+# 每次通话独立 room：<prefix>-<call_id>
+roomPrefix: aim
+# 振铃超时（秒），超时后由后台 sweeper 置为 Failed
+callTimeoutSeconds: 45
+# LiveKit Token 有效期（秒）
+tokenTTLSeconds: 600
+# 群组通话人数上限（第四阶段）。服务端强制执行，硬上限 9（配置 >9 或负值会拒绝启动）。
+# 语音与视频各自独立配置；同一用户多设备只占 1 个名额，不能绕过上限。
+limits:
+  audio:
+    maxParticipants: 9
+  video:
+    maxParticipants: 9
+  # 成员媒体连接异常断开（disconnected）后继续保留名额的宽限秒数；超时释放名额。
+  disconnectGraceSeconds: 30
+# 第五阶段：LiveKit 服务端 Webhook（POST /rtc/webhook/livekit）。
+# 使用 livekitAPIKey/livekitAPISecret 验证 LiveKit JWT（HS256 + iss + exp + sha256(body)）。
+webhook:
+  enabled: true
+  # 单个请求体上限（字节）；超限 413。最大允许 8MiB。
+  maxBodyBytes: 1048576
+  # 单次事件同步处理超时（秒）；超时后事件仍已持久化，由后台 sweeper 重试。
+  timeoutSeconds: 5
+  # 并发处理上限（信号量）。
+  maxConcurrency: 16
+  # 事件处理失败最大尝试次数；耗尽后进入死信并写入对账异常队列告警。
+  maxAttempts: 5
+  # 失败重试基础退避秒数（指数退避，封顶 300s）。
+  retryBackoffSeconds: 5
+# 第五阶段：AIM 业务状态 ↔ LiveKit 媒体状态主动对账（多实例通过 PostgreSQL 租约表 rtc_reconcile_lease 选主）。
+reconcile:
+  enabled: true
+  # 对账周期（秒），最小 5s。
+  intervalSeconds: 15
+  # 单次 LiveKit 查询超时（秒）。
+  queryTimeoutSeconds: 5
+  # 连续确认多少轮缺失/异常才自动修复（避免单次查询抖动误判）。
+  missingRounds: 2
+  # Room 清理重试上限；耗尽后标记人工处理并写异常队列（后台仍低频重试）。
+  cleanupMaxAttempts: 8
+  # Room 清理失败重试基础退避秒数（指数退避，封顶 300s）。
+  cleanupRetrySeconds: 5

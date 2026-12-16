@@ -1,0 +1,121 @@
+networks:
+  aim:
+    driver: bridge
+
+services:
+  # PostgreSQL 19.x：AIM 唯一业务持久化数据库（MongoDB 已彻底移除）
+  # 镜像 tag 固定为 19.0，禁止使用 latest；18+ 镜像要求单挂载点 /var/lib/postgresql。
+  postgres:
+    image: "${POSTGRES_IMAGE:-postgres:19.0}"
+    container_name: aim-postgres
+    environment:
+      - POSTGRES_USER=aim
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-aim123}
+      - POSTGRES_DB=aim
+    ports:
+      - "15432:5432"
+    volumes:
+      - "${DATA_DIR}/components/postgresql/data:/var/lib/postgresql"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aim -d aim"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: always
+    networks:
+      - aim
+
+  redis:
+    image: "${REDIS_IMAGE}"
+    container_name: redis
+    ports:
+      - "16379:6379"
+    volumes:
+      - "${DATA_DIR}/components/redis/data:/data"
+      - "${DATA_DIR}/components/redis/config/redis.conf:/usr/local/redis/config/redis.conf"
+    environment:
+      TZ: Asia/Shanghai
+    restart: always
+    sysctls:
+      net.core.somaxconn: 1024
+    command: >
+      redis-server
+      --requirepass aim123
+      --appendonly yes
+      --aof-use-rdb-preamble yes
+      --save ""
+    networks:
+      - aim
+
+  kafka:
+    image: "${KAFKA_IMAGE}"
+    container_name: kafka
+    user: root
+    restart: always
+    # 只把客户端 listener 映射到宿主机：19094 = 本机访问，19095 = 跨机/局域网访问。
+    # 9092 是容器网络内部 listener，不映射到宿主机，避免拿到 kafka:9092 却解析失败。
+    ports:
+      - '19094:9094'
+      - '19095:9095'
+    environment:
+       KAFKA_NODE_ID: 1
+       KAFKA_PROCESS_ROLES: broker,controller
+       # 三种 listener 各自有明确的通告地址，缺主机名会导致客户端拿到容器 ID 而解析失败：
+       #   INTERNAL → 同 compose 网络内的服务（aim-server 等），用 kafka:9092
+       #   EXTERNAL → 宿主机上的客户端（kcat / kafka-ui 桌面版 / 本地脚本），用 localhost:19094
+       #   HOST     → 跨网络容器或其他机器，通告 KAFKA_HOST_ADDRESS:19095
+       # 跨机器时把 KAFKA_HOST_ADDRESS 设成宿主机局域网 IP；容器客户端还需要
+       # --add-host host.docker.internal:host-gateway（compose 里加 extra_hosts）。
+       KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094,HOST://:9095
+       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:19094,HOST://${KAFKA_HOST_ADDRESS:-host.docker.internal}:19095
+       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,HOST:PLAINTEXT
+       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+       KAFKA_NUM_PARTITIONS: 3
+       LANG: C.UTF8
+       KAFKA_MESSAGE_MAX_BYTES: 10485760
+       KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - data_kafka:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+    networks:
+      - aim
+  rustfs:
+    image: "${RUSTFS_IMAGE}"
+    ports:
+      - "10005:9000"
+      - "19001:9001"
+    container_name: rustfs
+    volumes:
+      - "${DATA_DIR}/components/mnt/data:/data"
+    environment:
+      TZ: Asia/Shanghai
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: "root"
+      RUSTFS_SECRET_KEY: "aim12345"
+      RUSTFS_REGION: "us-east-1"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: always
+    networks:
+      - aim
+
+volumes:
+  data_kafka:
+    driver: local

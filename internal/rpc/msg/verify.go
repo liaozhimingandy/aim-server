@@ -1,0 +1,261 @@
+// Copyright © 2023 OpenIM. All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package msg
+
+import (
+	"context"
+	"aim/aim-server/pkg/common/servererrs"
+	"github.com/aim-im/aim-tools/utils/datautil"
+	"github.com/aim-im/aim-tools/utils/encrypt"
+	"github.com/aim-im/aim-tools/utils/timeutil"
+	"math/rand"
+	"strconv"
+	"time"
+
+	"github.com/aim-im/aim-protocol/constant"
+	"github.com/aim-im/aim-protocol/msg"
+	"github.com/aim-im/aim-protocol/sdkws"
+	"github.com/aim-im/aim-tools/errs"
+)
+
+var ExcludeContentType = []int{constant.HasReadReceipt}
+
+// isServerGeneratedMsg 判定消息是否由服务端内部链路生成。
+//
+// 网关入口（internal/msggateway/message_handler.go SendMessage）已经把客户端消息的
+// MsgFrom 固定成 UserMsgType，并强制 SendID 为连接身份，所以只有服务端的
+// pkg/notification 发送器能带上 SysMsgType。判断"是不是系统通知"必须用这个可信字段，
+// 不能用客户端自己填的 ContentType。
+func isServerGeneratedMsg(msg *sdkws.MsgData) bool {
+	return msg.MsgFrom == constant.SysMsgType
+}
+
+// isReservedNotificationContentType 表示该内容类型（1000-5000 通知区间）保留给服务端。
+// 已读回执（2200）虽然是客户端发送，但语义上属于终端行为，单独放行。
+func isReservedNotificationContentType(contentType int32) bool {
+	if contentType == constant.HasReadReceipt {
+		return false
+	}
+	return contentType >= constant.NotificationBegin && contentType <= constant.NotificationEnd
+}
+
+type Validator interface {
+	validate(pb *msg.SendMsgReq) (bool, int32, string)
+}
+
+type MessageRevoked struct {
+	RevokerID                   string `json:"revokerID"`
+	RevokerRole                 int32  `json:"revokerRole"`
+	ClientMsgID                 string `json:"clientMsgID"`
+	RevokerNickname             string `json:"revokerNickname"`
+	RevokeTime                  int64  `json:"revokeTime"`
+	SourceMessageSendTime       int64  `json:"sourceMessageSendTime"`
+	SourceMessageSendID         string `json:"sourceMessageSendID"`
+	SourceMessageSenderNickname string `json:"sourceMessageSenderNickname"`
+	SessionType                 int32  `json:"sessionType"`
+	Seq                         uint32 `json:"seq"`
+}
+
+func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgReq) error {
+	switch data.MsgData.SessionType {
+	case constant.SingleChatType:
+		if datautil.Contain(data.MsgData.SendID, m.config.Share.IMAdminUserID...) {
+			return nil
+		}
+		// 已读回执（2200）由终端发送、语义上只是状态同步，保持原有的放行行为。
+		// 通知类内容类型则只有服务端内部链路可以发：客户端构造一条 contentType=1501 的
+		// 单聊消息，既能跳过黑名单/好友校验，又会在对端渲染成系统提示，必须拒绝。
+		if data.MsgData.ContentType == constant.HasReadReceipt {
+			return nil
+		}
+		if isReservedNotificationContentType(data.MsgData.ContentType) {
+			if isServerGeneratedMsg(data.MsgData) {
+				return nil
+			}
+			return servererrs.ErrNoPermission.WrapMsg(
+				"notification content type is reserved for server", "contentType", data.MsgData.ContentType)
+		}
+		if err := m.webhookBeforeSendSingleMsg(ctx, &m.config.WebhooksConfig.BeforeSendSingleMsg, data); err != nil {
+			return err
+		}
+		black, err := m.FriendLocalCache.IsBlack(ctx, data.MsgData.SendID, data.MsgData.RecvID)
+		if err != nil {
+			return err
+		}
+		if black {
+			return servererrs.ErrBlockedByPeer.Wrap()
+		}
+		if m.config.RpcConfig.FriendVerify {
+			friend, err := m.FriendLocalCache.IsFriend(ctx, data.MsgData.SendID, data.MsgData.RecvID)
+			if err != nil {
+				return err
+			}
+			if !friend {
+				return servererrs.ErrNotPeersFriend.Wrap()
+			}
+			return nil
+		}
+		return nil
+	case constant.ReadGroupChatType:
+		groupInfo, err := m.GroupLocalCache.GetGroupInfo(ctx, data.MsgData.GroupID)
+		if err != nil {
+			return err
+		}
+		if groupInfo.Status == constant.GroupStatusDismissed &&
+			data.MsgData.ContentType != constant.GroupDismissedNotification {
+			return servererrs.ErrDismissedAlready.Wrap()
+		}
+		if groupInfo.GroupType == constant.SuperGroup {
+			return nil
+		}
+
+		if datautil.Contain(data.MsgData.SendID, m.config.Share.IMAdminUserID...) {
+			return nil
+		}
+		// 同上：群通知（1500-1699）只能由服务端生成，客户端伪造会绕过成员/禁言校验。
+		if isReservedNotificationContentType(data.MsgData.ContentType) {
+			if isServerGeneratedMsg(data.MsgData) {
+				return nil
+			}
+			return servererrs.ErrNoPermission.WrapMsg(
+				"notification content type is reserved for server", "contentType", data.MsgData.ContentType)
+		}
+		memberIDs, err := m.GroupLocalCache.GetGroupMemberIDMap(ctx, data.MsgData.GroupID)
+		if err != nil {
+			return err
+		}
+		if _, ok := memberIDs[data.MsgData.SendID]; !ok {
+			return servererrs.ErrNotInGroupYet.Wrap()
+		}
+
+		groupMemberInfo, err := m.GroupLocalCache.GetGroupMember(ctx, data.MsgData.GroupID, data.MsgData.SendID)
+		if err != nil {
+			if errs.ErrRecordNotFound.Is(err) {
+				return servererrs.ErrNotInGroupYet.WrapMsg(err.Error())
+			}
+			return err
+		}
+		if groupMemberInfo.RoleLevel == constant.GroupOwner {
+			return nil
+		} else {
+			if groupMemberInfo.MuteEndTime >= time.Now().UnixMilli() {
+				return servererrs.ErrMutedInGroup.Wrap()
+			}
+			if groupInfo.Status == constant.GroupStatusMuted && groupMemberInfo.RoleLevel != constant.GroupAdmin {
+				return servererrs.ErrMutedGroup.Wrap()
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+func (m *msgServer) encapsulateMsgData(msg *sdkws.MsgData) {
+	msg.ServerMsgID = GetMsgID(msg.SendID)
+	if msg.SendTime == 0 {
+		msg.SendTime = timeutil.GetCurrentTimestampByMill()
+	}
+	// 网关链路不会填 MsgFrom，proto3 默认值 0 落库后与 HTTP 链路的
+	// UserMsgType(100) 不一致，客户端无法统一判断消息来源。缺省按用户消息补齐，
+	// 系统通知等显式带 200 的消息不受影响。
+	if msg.MsgFrom == 0 {
+		msg.MsgFrom = constant.UserMsgType
+	}
+	switch msg.ContentType {
+	case constant.Text:
+		fallthrough
+	case constant.Picture:
+		fallthrough
+	case constant.Voice:
+		fallthrough
+	case constant.Video:
+		fallthrough
+	case constant.File:
+		fallthrough
+	case constant.AtText:
+		fallthrough
+	case constant.Merger:
+		fallthrough
+	case constant.Card:
+		fallthrough
+	case constant.Location:
+		fallthrough
+	case constant.Custom:
+		fallthrough
+	case constant.Quote:
+	case constant.Revoke:
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsUnreadCount, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsOfflinePush, false)
+	case constant.HasReadReceipt:
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsConversationUpdate, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsSenderConversationUpdate, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsUnreadCount, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsOfflinePush, false)
+	case constant.Typing:
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsHistory, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsPersistent, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsSenderSync, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsConversationUpdate, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsSenderConversationUpdate, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsUnreadCount, false)
+		datautil.SetSwitchFromOptions(msg.Options, constant.IsOfflinePush, false)
+	}
+}
+
+func GetMsgID(sendID string) string {
+	t := timeutil.GetCurrentTimeFormatted()
+	return encrypt.Md5(t + "-" + sendID + "-" + strconv.Itoa(rand.Int()))
+}
+
+func (m *msgServer) modifyMessageByUserMessageReceiveOpt(ctx context.Context, userID, conversationID string, sessionType int, pb *msg.SendMsgReq) (bool, error) {
+	opt, err := m.UserLocalCache.GetUserGlobalMsgRecvOpt(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	switch opt {
+	case constant.ReceiveMessage:
+	case constant.NotReceiveMessage:
+		return false, nil
+	case constant.ReceiveNotNotifyMessage:
+		if pb.MsgData.Options == nil {
+			pb.MsgData.Options = make(map[string]bool, 10)
+		}
+		datautil.SetSwitchFromOptions(pb.MsgData.Options, constant.IsOfflinePush, false)
+		return true, nil
+	}
+	singleOpt, err := m.ConversationLocalCache.GetSingleConversationRecvMsgOpt(ctx, userID, conversationID)
+	if errs.ErrRecordNotFound.Is(err) {
+		return true, nil
+	} else if err != nil {
+		return false, err
+	}
+	switch singleOpt {
+	case constant.ReceiveMessage:
+		return true, nil
+	case constant.NotReceiveMessage:
+		if datautil.Contain(int(pb.MsgData.ContentType), ExcludeContentType...) {
+			return true, nil
+		}
+		return false, nil
+	case constant.ReceiveNotNotifyMessage:
+		if pb.MsgData.Options == nil {
+			pb.MsgData.Options = make(map[string]bool, 10)
+		}
+		datautil.SetSwitchFromOptions(pb.MsgData.Options, constant.IsOfflinePush, false)
+		return true, nil
+	}
+	return true, nil
+}

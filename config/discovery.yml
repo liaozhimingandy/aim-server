@@ -1,0 +1,21 @@
+# AIM 服务发现配置：默认使用静态地址映射（不依赖 etcd）。
+enable: static
+static:
+  # 键名必须与 share.yml 中的 RpcRegisterName 完全一致，缺失任一项启动即失败。
+  # 端口与各 aim-rpc-*.yml 中的 rpc.ports 首项保持同步。
+  services:
+    auth: [ "127.0.0.1:10200" ]
+    user: [ "127.0.0.1:10320" ]
+    friend: [ "127.0.0.1:10240" ]
+    group: [ "127.0.0.1:10260" ]
+    conversation: [ "127.0.0.1:10220" ]
+    msg: [ "127.0.0.1:10280" ]
+    third: [ "127.0.0.1:10300" ]
+    push: [ "127.0.0.1:10170" ]
+    messageGateway: [ "127.0.0.1:10140" ]
+etcd:
+  # 仅在 enable: etcd 时才会被读取，保留占位以兼容旧配置结构。
+  rootDirectory: aim
+  address: [ ]
+  username: ''
+  password: ''

@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: conversation-rpc-server
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: conversation-rpc-server
+  template:
+    metadata:
+      labels:
+        app: conversation-rpc-server
+    spec:
+      containers:
+        - name: conversation-rpc-server-container
+          image: aim/aim-rpc-conversation:v26.12.0-beta
+          env:
+            - name: CONFIG_PATH
+              value: "/config"
+            - name: AAIMENV_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aim-redis-secret
+                  key: redis-password
+
+          volumeMounts:
+            - name: aim-config
+              mountPath: "/config"
+              readOnly: true
+          ports:
+            - containerPort: 10220
+            - containerPort: 12220
+      volumes:
+        - name: aim-config
+          configMap:
+            name: aim-config
+

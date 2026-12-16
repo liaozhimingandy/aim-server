@@ -1,0 +1,78 @@
+# AIM Server
+
+AIM Server 是 AIM 即时通讯系统的服务端。当前以 Go 服务端作为生产基线，Rust 重构暂缓；服务端、Go SDK 与 Web 客户端可独立构建、独立发布。
+
+- 当前版本：`v0.1.0`（独立项目基线，非正式发布版本）
+- 语言/工具链：Go 1.27
+- 许可证：Apache License 2.0，详见 `docs/LEGAL_AND_LICENSES.md`
+- 上游来源与版权归属：详见 `docs/UPSTREAM_PROVENANCE.md` 与 `NOTICE`
+
+## 能力现状
+
+| 能力 | 状态 |
+| --- | --- |
+| 注册 / 登录 / Token 校验 | 已实现，已运行验证 |
+| 好友关系、单聊文本消息 | 已实现，已运行验证 |
+| 群聊、会话、历史消息与 Seq 同步 | 已实现，已运行验证 |
+| 图片 / 文件消息（RustFS + S3 + third-rpc） | 已实现，隔离环境已运行验证 |
+| 静态服务发现（无 etcd） | 已实现，已运行验证 |
+| Kafka 多分区消费确认 | 已实现，故障注入验证通过 |
+| Seq 最小安全防线 | 已实现，存在剩余风险 |
+| ClientMsgID 幂等 | 已实现，重复提交验证通过 |
+| 七个 RPC 合并为单容器部署 | 已实现，隔离环境验证通过 |
+| DLQ、恢复扫描、消息状态一致性全量改造 | 未实现（不在当前基线范围） |
+
+## 构建
+
+本地产出二进制：
+
+```bash
+bash scripts/ci/build-binaries.sh "_output/bin/platforms/linux/amd64" linux amd64
+```
+```
+
+产物路径为 `_output/bin/platforms/linux/amd64/aim-*`。
+
+本地产出容器镜像：
+
+```bash
+docker build -t aim-server:local .
+```
+
+镜像内服务端根目录固定为 `/aim-server`，二进制位于 `/aim-server/_output/bin/platforms/<os>/<arch>/`，入口为 `/aim-server/_output/bin/aim-mage`。
+
+Windows 本机快速编译：
+
+```powershell
+go build ./...
+go build -o bin/aim-api.exe .\cmd\aim-api
+go build -o bin\aim-msggateway.exe .\cmd\aim-msggateway
+```
+
+运行：各进程均需 `-c <config 目录>`，详细步骤见 `docs/DEPLOYMENT.md`。
+
+## 目录结构
+
+```text
+cmd/                     服务入口（api、msggateway、msgtransfer、push、crontask、rpc/*）
+internal/                业务实现
+pkg/                     公共库
+config/                  配置模板
+deploy/                  部署资产（单容器方案、监控栈）
+deployments/             Kubernetes / Helm 部署模板
+docs/                    项目文档
+reports/                 迁移清单与基线测试报告
+scripts/ci/              CI 构建脚本
+```
+
+## 文档
+
+- `docs/ARCHITECTURE.md` — 服务架构与模块边界
+- `docs/DEPLOYMENT.md` — 部署方式
+- `docs/SERVICE_CATALOG.md` — 服务、端口、依赖
+- `docs/MESSAGE_FLOW.md` — 消息写入、投递、消费链路
+- `docs/CONFIGURATION.md` — 配置项与静态服务发现
+- `docs/TESTING.md` — 构建与测试方法
+- `docs/PROJECT_INDEPENDENCE.md` — 项目独立性说明
+- `docs/LEGAL_AND_LICENSES.md` — 许可证与义务
+- `docs/UPSTREAM_PROVENANCE.md` — 代码来源与追溯

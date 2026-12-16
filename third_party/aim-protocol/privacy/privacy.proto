@@ -1,0 +1,80 @@
+syntax = "proto3";
+package aim.privacy;
+
+option go_package = "github.com/aim-im/aim-protocol/privacy";
+
+// 陌生人消息策略（接收者侧设置）
+//   0 = StrangerMsgPolicyFriendsOnly 仅好友可发消息
+//   1 = StrangerMsgPolicyRequest     允许陌生人消息请求，但限制连续发送条数（默认）
+//   2 = StrangerMsgPolicyEveryone    所有人可直接发消息
+message getStrangerMsgPolicyReq {
+  string userID = 1;
+}
+message getStrangerMsgPolicyResp {
+  int32 policy = 1;
+}
+
+message setStrangerMsgPolicyReq {
+  string userID = 1;
+  int32 policy = 2;
+}
+message setStrangerMsgPolicyResp {
+  int32 policy = 1;
+}
+
+// 陌生人消息请求状态
+//   0 = none    没有请求记录
+//   1 = pending 已发出请求、等待接收者处理（期间限制连续发送条数）
+//   2 = accepted 接收者接受，双方可正常聊天
+//   3 = rejected 接收者拒绝，禁止继续发送
+//   4 = blocked  接收者屏蔽，禁止继续发送（同时进入黑名单）
+message strangerMsgRequestInfo {
+  string fromUserID = 1;
+  string toUserID = 2;
+  int32 status = 3;
+  int32 msgCount = 4;
+  int64 createTime = 5;
+  int64 updateTime = 6;
+}
+
+message getStrangerMsgRequestsReq {
+  string userID = 1;
+  repeated int32 statuses = 2;
+}
+message getStrangerMsgRequestsResp {
+  repeated strangerMsgRequestInfo requests = 1;
+}
+
+message respondStrangerMsgRequestReq {
+  string fromUserID = 1;
+  string toUserID = 2;
+  // 1 = 接受；2 = 拒绝；3 = 屏蔽（同时写入黑名单）
+  int32 handleResult = 3;
+}
+message respondStrangerMsgRequestResp {
+  int32 status = 1;
+}
+
+message checkStrangerMsgPermissionReq {
+  string fromUserID = 1;
+  string toUserID = 2;
+}
+message checkStrangerMsgPermissionResp {
+  bool allowed = 1;
+  bool isFriend = 2;
+  bool isBlocked = 3;
+  int32 policy = 4;
+  int32 requestStatus = 5;
+  int32 msgCount = 6;
+  int32 maxMsgCount = 7;
+  // ok / is_friend / accepted / everyone / friends_only / blocked / request_rejected / request_pending
+  string reason = 8;
+}
+
+service privacy {
+  rpc getStrangerMsgPolicy(getStrangerMsgPolicyReq) returns (getStrangerMsgPolicyResp);
+  rpc setStrangerMsgPolicy(setStrangerMsgPolicyReq) returns (setStrangerMsgPolicyResp);
+  rpc getStrangerMsgRequests(getStrangerMsgRequestsReq) returns (getStrangerMsgRequestsResp);
+  rpc respondStrangerMsgRequest(respondStrangerMsgRequestReq) returns (respondStrangerMsgRequestResp);
+  rpc checkStrangerMsgPermission(checkStrangerMsgPermissionReq) returns (checkStrangerMsgPermissionResp);
+}

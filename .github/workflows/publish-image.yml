@@ -1,0 +1,579 @@
+name: AIM Server Image Publish
+
+# Image build and image push are separate jobs on purpose.
+#
+# Building the image on a GitHub-hosted runner takes ~4 minutes with a warm
+# cache. Uploading it to a cross-border registry (Aliyun ACR) is the slow,
+# failure-prone half: hundreds of megabytes over a high-latency link. Running
+# both in one job meant one stalled upload discarded the finished build and the
+# workflow sat there until the 90 minute job timeout cancelled it.
+#
+# build-image produces a portable image archive plus a publish-metadata.json and
+# stores both as one artifact. push-image reads that metadata, retags, retries
+# per tag, and can be re-run on its own (Re-run failed jobs) without rebuilding.
+# Metadata travels in the artifact, not in job outputs: multi-line or empty
+# outputs silently lose their value between jobs.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_run:
+    workflows: ["AIM Server Build"]
+    types: [completed]
+    branches: [main]
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing release tag to build and push
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and push
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: aim-server-image-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  IMAGE_NAME: aim-server
+  # Main-branch pushes publish amd64 only; tag/manual releases publish multi-arch.
+  PLATFORMS: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name != 'push' && github.event_name != 'workflow_run')) && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+
+jobs:
+  build:
+    name: build-image
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Only the single-value gate crosses the job boundary; everything else is
+    # carried inside the artifact as publish-metadata.json.
+    outputs:
+      push: ${{ steps.tags.outputs.push }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.tag || github.ref }}
+
+      - name: Build metadata
+        id: meta
+        run: echo "build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
+      - name: Detect registry credentials
+        id: creds
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          ALIYUN_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+          ALIYUN_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
+          ALIYUN_USERNAME: ${{ secrets.ALIYUN_USERNAME }}
+          ALIYUN_PASSWORD: ${{ secrets.ALIYUN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          dockerhub=false
+          aliyun=false
+          if [ -n "${DOCKERHUB_USERNAME}" ] && [ -n "${DOCKERHUB_TOKEN}" ]; then
+            dockerhub=true
+          fi
+          if [ -n "${ALIYUN_USERNAME}" ] && [ -n "${ALIYUN_PASSWORD}" ]; then
+            aliyun=true
+          fi
+          # Accept a bare host or a URL in the secret; docker login and image
+          # references both require just the host[:port].
+          registry="${ALIYUN_REGISTRY:-registry.cn-hangzhou.aliyuncs.com}"
+          registry="${registry#https://}"
+          registry="${registry#http://}"
+          registry="${registry%%/*}"
+          namespace="${ALIYUN_NAMESPACE:-aim}"
+          namespace="${namespace#/}"
+          namespace="${namespace%/}"
+          echo "dockerhub=$dockerhub" >> "$GITHUB_OUTPUT"
+          echo "aliyun=$aliyun" >> "$GITHUB_OUTPUT"
+          echo "registry=${registry}" >> "$GITHUB_OUTPUT"
+          echo "namespace=${namespace}" >> "$GITHUB_OUTPUT"
+          echo "dockerhub=$dockerhub aliyun=$aliyun registry=${registry} namespace=${namespace}"
+
+      - name: Prepare image tags
+        id: tags
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          PUBLISH_LATEST: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'release' && github.event.release.prerelease == false) }}
+          MULTI_ARCH: ${{ env.PLATFORMS == 'linux/amd64,linux/arm64' && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          tag="${TAG}"
+          short_sha="$(git rev-parse --short=12 HEAD)"
+          : > tags.txt
+
+          add_tag() {
+            printf '%s\n' "$1" >> tags.txt
+          }
+
+          if [ "${{ steps.creds.outputs.dockerhub }}" = "true" ]; then
+            add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:${tag}"
+            add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:sha-${short_sha}"
+            if [ "${PUBLISH_LATEST}" = "true" ]; then
+              add_tag "${DOCKERHUB_USERNAME}/${IMAGE_NAME}:latest"
+            fi
+          fi
+
+          if [ "${{ steps.creds.outputs.aliyun }}" = "true" ]; then
+            add_tag "${{ steps.creds.outputs.registry }}/${{ steps.creds.outputs.namespace }}/${IMAGE_NAME}:${tag}"
+            add_tag "${{ steps.creds.outputs.registry }}/${{ steps.creds.outputs.namespace }}/${IMAGE_NAME}:sha-${short_sha}"
+            if [ "${PUBLISH_LATEST}" = "true" ]; then
+              add_tag "${{ steps.creds.outputs.registry }}/${{ steps.creds.outputs.namespace }}/${IMAGE_NAME}:latest"
+            fi
+          fi
+
+          if [ -s tags.txt ]; then
+            echo "push=true" >> "$GITHUB_OUTPUT"
+            echo "Will push to:"
+            cat tags.txt
+          else
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            echo "No registry credentials found; image will be built as an archive only."
+          fi
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "multi_arch=${MULTI_ARCH}" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse image from AIM Server Build
+        id: reuse
+        if: ${{ github.event_name == 'workflow_run' && steps.tags.outputs.multi_arch == 'false' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aim-server-${{ github.event.workflow_run.head_sha }}-docker
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: reused-image
+
+      - name: Stage image archive from build artifact
+        id: image
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          source="built"
+          if [ -f reused-image/aim-server-docker-linux-amd64.tar.gz ]; then
+            echo "found image archive from AIM Server Build"
+            gunzip -c reused-image/aim-server-docker-linux-amd64.tar.gz > dist/aim-server-image.tar
+            if tar -tf dist/aim-server-image.tar > /dev/null 2>&1; then
+              echo "reusing image built by AIM Server Build (no rebuild)"
+              source="reused"
+            else
+              echo "::warning::image archive from AIM Server Build is unreadable; rebuilding"
+              rm -f dist/aim-server-image.tar
+            fi
+          fi
+          echo "source=${source}" >> "$GITHUB_OUTPUT"
+          ls -lh dist || true
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.image.outputs.source != 'reused'
+
+      - name: Build image archive (linux/amd64, docker load format)
+        if: steps.image.outputs.source != 'reused' && steps.tags.outputs.multi_arch == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ env.PLATFORMS }}
+          push: false
+          provenance: false
+          sbom: false
+          outputs: type=docker,dest=dist/aim-server-image.tar
+          tags: aim-server:${{ inputs.tag || github.ref_name }}
+          build-args: |
+            VERSION=${{ inputs.tag || github.ref_name }}
+            GIT_COMMIT=${{ github.event.workflow_run.head_sha || github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha
+
+      - name: Build image archive (multi-arch OCI)
+        if: steps.tags.outputs.multi_arch == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ env.PLATFORMS }}
+          push: false
+          provenance: false
+          sbom: false
+          outputs: type=oci,dest=dist/aim-server-image.tar
+          tags: aim-server:${{ inputs.tag || github.ref_name }}
+          build-args: |
+            VERSION=${{ inputs.tag || github.ref_name }}
+            GIT_COMMIT=${{ github.event.workflow_run.head_sha || github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha
+
+      - name: Inspect image archive
+        id: report
+        run: |
+          set -uo pipefail
+          archive="dist/aim-server-image.tar"
+          if [ ! -s "$archive" ]; then
+            echo "::error::image archive is missing or empty"
+            ls -la dist || true
+            exit 1
+          fi
+          bytes="$(stat -c %s "$archive")"
+          echo "image_bytes=${bytes}" >> "$GITHUB_OUTPUT"
+          echo "archive size: $(numfmt --to=iec "$bytes")"
+          df -h / 2>/dev/null || true
+          layers=unknown
+          if [ "${{ steps.tags.outputs.multi_arch }}" = "false" ]; then
+            if ! docker load -i "$archive" > /tmp/docker-load.log 2>&1; then
+              tail -n 20 /tmp/docker-load.log | sed 's/^/  /'
+              echo "::error::docker load failed: $(tail -n 3 /tmp/docker-load.log | tr '\n' ' ')"
+              exit 1
+            fi
+            tail -n 3 /tmp/docker-load.log
+            loaded="$(awk '/^Loaded image: /{sub(/^Loaded image: /,"");print;exit}' /tmp/docker-load.log)"
+            if [ -n "$loaded" ]; then
+              layers="$(docker image inspect "$loaded" --format '{{len .RootFS.Layers}}' 2>/dev/null || echo unknown)"
+              echo "image: ${loaded} layers=${layers} size=$(docker image inspect "$loaded" --format '{{.Size}}' 2>/dev/null || echo 0)"
+            fi
+          fi
+          echo "layers=${layers}" >> "$GITHUB_OUTPUT"
+
+      - name: Write publish metadata
+        env:
+          PUSH_ENABLED: ${{ steps.tags.outputs.push }}
+          MULTI_ARCH: ${{ steps.tags.outputs.multi_arch }}
+          SHORT_SHA: ${{ steps.tags.outputs.short_sha }}
+          DOCKERHUB: ${{ steps.creds.outputs.dockerhub }}
+          ALIYUN: ${{ steps.creds.outputs.aliyun }}
+          REGISTRY: ${{ steps.creds.outputs.registry }}
+          NAMESPACE: ${{ steps.creds.outputs.namespace }}
+          SOURCE: ${{ steps.image.outputs.source }}
+          IMAGE_BYTES: ${{ steps.report.outputs.image_bytes }}
+          LAYERS: ${{ steps.report.outputs.layers }}
+          PLATFORMS: ${{ env.PLATFORMS }}
+          IMAGE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          tags = [line for line in open("tags.txt", encoding="utf-8").read().splitlines() if line]
+          meta = {
+              "image": "aim-server",
+              "tag": os.environ["IMAGE_TAG"],
+              "short_sha": os.environ["SHORT_SHA"],
+              "platforms": os.environ["PLATFORMS"],
+              "multi_arch": os.environ["MULTI_ARCH"] == "true",
+              "push": os.environ["PUSH_ENABLED"] == "true",
+              "dockerhub": os.environ["DOCKERHUB"] == "true",
+              "aliyun": os.environ["ALIYUN"] == "true",
+              "registry": os.environ["REGISTRY"],
+              "namespace": os.environ["NAMESPACE"],
+              "source": os.environ["SOURCE"],
+              "image_bytes": int(os.environ["IMAGE_BYTES"] or 0),
+              "layers": os.environ["LAYERS"],
+              "tags": tags,
+          }
+          with open("dist/publish-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+          print(json.dumps(meta, indent=2))
+          PY
+          test -s dist/publish-metadata.json
+
+      - name: Upload image archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aim-server-image-${{ github.run_id }}
+          path: dist
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Write image build summary
+        if: always()
+        env:
+          SHORT_SHA: ${{ steps.tags.outputs.short_sha }}
+          SOURCE: ${{ steps.image.outputs.source }}
+          PUSH_ENABLED: ${{ steps.tags.outputs.push }}
+          MULTI_ARCH: ${{ steps.tags.outputs.multi_arch }}
+          PLATFORMS: ${{ env.PLATFORMS }}
+          IMAGE_BYTES: ${{ steps.report.outputs.image_bytes }}
+          LAYERS: ${{ steps.report.outputs.layers }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## 镜像构建结果"
+            echo ""
+            echo "- 提交：\`${SHORT_SHA:-unknown}\`"
+            echo "- 平台：\`${PLATFORMS}\`"
+            echo "- 架构数：$([ "${MULTI_ARCH}" = "true" ] && echo 多架构 || echo 单架构)"
+            echo "- 来源：$([ "${SOURCE}" = "reused" ] && echo '复用 AIM Server Build 产物（未重复构建）' || echo '本次构建')"
+            echo "- 镜像层数：${LAYERS:-unknown}"
+            echo "- 归档大小：$([ -n "${IMAGE_BYTES:-}" ] && numfmt --to=iec "$IMAGE_BYTES" || echo unknown)"
+            echo "- 待推送：${PUSH_ENABLED}"
+            echo ""
+            echo "构建与推送已拆分：镜像归档与 \`publish-metadata.json\` 作为 artifact \`aim-server-image-${GITHUB_RUN_ID}\` 交给 push-image。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  push:
+    name: push-image
+    needs: [build]
+    if: ${{ needs.build.outputs.push == 'true' }}
+    runs-on: ubuntu-latest
+    # Push is the long half. Give it its own budget so a slow registry upload
+    # never eats into the build, and a failed push can be re-run on its own.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aim-server-image-${{ github.run_id }}
+          path: dist
+
+      - name: Read publish metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          test -s dist/publish-metadata.json || { echo "::error::publish-metadata.json is missing"; ls -la dist; exit 1; }
+          cat dist/publish-metadata.json
+          python3 - <<'PY'
+          import json, os
+          m = json.load(open("dist/publish-metadata.json", encoding="utf-8"))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write("multi_arch=%s\n" % ("true" if m["multi_arch"] else "false"))
+              f.write("aliyun=%s\n" % ("true" if m["aliyun"] else "false"))
+              f.write("dockerhub=%s\n" % ("true" if m["dockerhub"] else "false"))
+              f.write("registry=%s\n" % m["registry"])
+              f.write("namespace=%s\n" % m["namespace"])
+              f.write("short_sha=%s\n" % m["short_sha"])
+              f.write("image_tag=%s\n" % m["tag"])
+              f.write("source=%s\n" % m["source"])
+              f.write("platforms=%s\n" % m["platforms"])
+              f.write("tags<<__EOF__\n%s\n__EOF__\n" % "\n".join(m["tags"]))
+          PY
+
+      - name: Show docker configuration
+        run: |
+          set -uo pipefail
+          docker version --format 'client={{.Client.Version}} server={{.Server.Version}}' || true
+          if [ -f /etc/docker/daemon.json ]; then
+            echo "runner daemon.json:"
+            cat /etc/docker/daemon.json
+          else
+            echo "runner has no /etc/docker/daemon.json"
+          fi
+          # Do not rewrite or restart dockerd here: clobbering the runner's
+          # daemon.json (proxies, mirrors) breaks registry login. Layer upload
+          # parallelism comes from the layered image; default concurrency is fine.
+
+      - name: Install skopeo (multi-arch only)
+        if: steps.meta.outputs.multi_arch == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+
+      - name: Load image archive
+        id: load
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          archive="dist/aim-server-image.tar"
+          test -s "$archive"
+          echo "archive size: $(numfmt --to=iec "$(stat -c %s "$archive")")"
+          if [ "${{ steps.meta.outputs.multi_arch }}" = "true" ]; then
+            echo "multi-arch archive: pushed with skopeo, no docker load"
+            echo "layers=multi" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          df -h / 2>/dev/null || true
+          start=$(date +%s)
+          docker load -i "$archive" | tee /tmp/docker-load.log
+          echo "docker load took $(( $(date +%s) - start ))s"
+          loaded="$(awk '/^Loaded image: /{sub(/^Loaded image: /,"");print;exit}' /tmp/docker-load.log)"
+          if [ -z "$loaded" ]; then
+            echo "::error::cannot determine the loaded image reference"
+            exit 1
+          fi
+          # docker push does not retag: every target reference must exist locally.
+          while IFS= read -r ref; do
+            [ -z "$ref" ] && continue
+            docker tag "$loaded" "$ref"
+            echo "tagged $loaded -> $ref"
+          done <<< "$TAGS"
+          layers="$(docker image inspect "$loaded" --format '{{len .RootFS.Layers}}' 2>/dev/null || echo unknown)"
+          echo "layers=${layers}" >> "$GITHUB_OUTPUT"
+          echo "image ${loaded} layers=${layers}"
+          echo "::notice::image loaded: ${loaded} layers=${layers}"
+
+      - name: Probe registry reachability
+        env:
+          REGISTRY: ${{ steps.meta.outputs.registry }}
+          ALIYUN: ${{ steps.meta.outputs.aliyun }}
+          DOCKERHUB: ${{ steps.meta.outputs.dockerhub }}
+        run: |
+          set -uo pipefail
+          registries=""
+          [ "$ALIYUN" = "true" ] && registries="$registries ${REGISTRY}"
+          [ "$DOCKERHUB" = "true" ] && registries="$registries registry-1.docker.io"
+          for registry in $registries; do
+            echo "--- $registry"
+            curl -sS -o /dev/null -m 20 \
+              -w 'connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s http=%{http_code}\n' \
+              "https://${registry}/v2/" || echo "probe failed"
+          done
+
+      - name: Log in to Aliyun registry
+        if: steps.meta.outputs.aliyun == 'true'
+        env:
+          REGISTRY: ${{ steps.meta.outputs.registry }}
+          USERNAME: ${{ secrets.ALIYUN_USERNAME }}
+          PASSWORD: ${{ secrets.ALIYUN_PASSWORD }}
+        run: |
+          set -uo pipefail
+          echo "registry=${REGISTRY} username=${USERNAME}"
+          if [ -z "${REGISTRY}" ] || [ -z "${USERNAME}" ] || [ -z "${PASSWORD}" ]; then
+            echo "::error::aliyun login inputs incomplete: registry='${REGISTRY}' username_set=$([ -n "${USERNAME}" ] && echo yes || echo no) password_set=$([ -n "${PASSWORD}" ] && echo yes || echo no)"
+            exit 1
+          fi
+          if ! printf '%s' "${PASSWORD}" | docker login "${REGISTRY}" -u "${USERNAME}" --password-stdin 2>&1 | tee /tmp/login.log; then
+            echo "::error::docker login to ${REGISTRY} failed: $(tail -n 3 /tmp/login.log | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "::notice::logged in to ${REGISTRY} as ${USERNAME}"
+
+      - name: Log in to Docker Hub
+        if: steps.meta.outputs.dockerhub == 'true'
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${USERNAME}" ] || [ -z "${PASSWORD}" ]; then
+            echo "::error::Docker Hub credentials are incomplete"
+            exit 1
+          fi
+          if ! printf '%s' "${PASSWORD}" | docker login -u "${USERNAME}" --password-stdin 2>&1 | tee /tmp/login-hub.log; then
+            echo "::error::docker login to Docker Hub failed: $(tail -n 3 /tmp/login-hub.log | tr '\n' ' ')"
+            exit 1
+          fi
+
+      - name: Push image tags
+        id: push
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          MULTI_ARCH: ${{ steps.meta.outputs.multi_arch }}
+        run: |
+          set -uo pipefail
+          failures=0
+          total_start=$(date +%s)
+          while IFS= read -r ref; do
+            [ -z "$ref" ] && continue
+            echo "::group::push $ref"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              start=$(date +%s)
+              if [ "${MULTI_ARCH}" = "true" ]; then
+                skopeo copy --all --retry-times 3 \
+                  "oci-archive:dist/aim-server-image.tar" "docker://${ref}" && ok=1 || ok=0
+              else
+                docker push "$ref" && ok=1 || ok=0
+              fi
+              dur=$(( $(date +%s) - start ))
+              if [ "$ok" = "1" ]; then
+                echo "pushed ${ref} in ${dur}s (attempt ${attempt})"
+                echo "::notice::pushed ${ref} in ${dur}s"
+                break
+              fi
+              echo "attempt ${attempt} for ${ref} failed after ${dur}s; retrying with backoff"
+              echo "::warning::push ${ref} attempt ${attempt} failed after ${dur}s"
+              sleep $(( attempt * 10 ))
+            done
+            if [ "$ok" != "1" ]; then
+              echo "::error::failed to push ${ref} after 5 attempts"
+              failures=$((failures + 1))
+            fi
+            echo "::endgroup::"
+          done <<< "$TAGS"
+          echo "total push time: $(( $(date +%s) - total_start ))s"
+          echo "failures=${failures}" >> "$GITHUB_OUTPUT"
+          if [ "$failures" != "0" ]; then
+            exit 1
+          fi
+
+      - name: Verify pushed manifests
+        if: steps.push.outcome == 'success'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -uo pipefail
+          rc=0
+          while IFS= read -r ref; do
+            [ -z "$ref" ] && continue
+            if docker manifest inspect "$ref" > /dev/null 2>&1; then
+              echo "verified ${ref}"
+            else
+              echo "::warning::cannot verify manifest for ${ref}"
+              rc=1
+            fi
+          done <<< "$TAGS"
+          exit "$rc"
+
+      - name: Write image publish summary
+        if: always()
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          DOCKERHUB_ENABLED: ${{ steps.meta.outputs.dockerhub }}
+          ALIYUN_ENABLED: ${{ steps.meta.outputs.aliyun }}
+          ALIYUN_REGISTRY: ${{ steps.meta.outputs.registry }}
+          ALIYUN_NAMESPACE: ${{ steps.meta.outputs.namespace }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          PLATFORMS: ${{ steps.meta.outputs.platforms }}
+          LAYERS: ${{ steps.load.outputs.layers }}
+          FAILURES: ${{ steps.push.outputs.failures }}
+          SOURCE: ${{ steps.meta.outputs.source }}
+          PUSH_RESULT: ${{ steps.push.outcome }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## AIM Server 镜像发布结果"
+            echo ""
+            echo "- 版本：\`${IMAGE_TAG:-unknown}\`"
+            echo "- 提交：\`${SHORT_SHA:-unknown}\`"
+            echo "- 架构：\`${PLATFORMS:-unknown}\`"
+            echo "- 镜像来源：$([ "${SOURCE}" = "reused" ] && echo '复用 AIM Server Build 产物' || echo '本次构建')"
+            echo "- 镜像层数：${LAYERS:-unknown}"
+            echo "- 推送结果：${PUSH_RESULT}（失败数 ${FAILURES:-0}）"
+            echo "- Docker Hub：${DOCKERHUB_ENABLED:-false}"
+            echo "- 阿里云镜像仓库：${ALIYUN_ENABLED:-false}（${ALIYUN_REGISTRY}/${ALIYUN_NAMESPACE}）"
+            echo ""
+
+            if [ -n "${TAGS:-}" ]; then
+              echo "### 目标镜像与标签"
+              echo ""
+              echo "| 镜像仓库 | Tag |"
+              echo "| --- | --- |"
+              while IFS= read -r ref; do
+                [ -z "$ref" ] && continue
+                repo="${ref%:*}"
+                tag="${ref##*:}"
+                echo "| \`${repo}\` | \`${tag}\` |"
+              done <<< "$TAGS"
+              echo ""
+              echo "### 拉取命令"
+              echo ""
+              echo '```bash'
+              while IFS= read -r ref; do
+                [ -z "$ref" ] && continue
+                echo "docker pull ${ref}"
+              done <<< "$TAGS"
+              echo '```'
+              echo ""
+              echo "> 推送失败时可直接在 Actions 中 \`Re-run failed jobs\`，只会重跑推送任务，不会重新构建镜像。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
