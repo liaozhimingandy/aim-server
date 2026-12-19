@@ -18,17 +18,17 @@ import (
 	"context"
 	"time"
 
-	"aim/aim-server/pkg/common/prommetrics"
-	"aim/aim-server/pkg/common/servererrs"
-	"aim/aim-server/pkg/common/msgcontent"
-	"aim/aim-server/pkg/common/storage/model"
-	"aim/aim-server/pkg/msgprocessor"
-	"aim/aim-server/pkg/util/conversationutil"
 	"github.com/aim-im/aim-protocol/constant"
 	pbconversation "github.com/aim-im/aim-protocol/conversation"
 	pbmsg "github.com/aim-im/aim-protocol/msg"
 	"github.com/aim-im/aim-protocol/sdkws"
 	"github.com/aim-im/aim-protocol/wrapperspb"
+	"aim/aim-server/pkg/common/msgcontent"
+	"aim/aim-server/pkg/common/prommetrics"
+	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/model"
+	"aim/aim-server/pkg/msgprocessor"
+	"aim/aim-server/pkg/util/conversationutil"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/mcontext"
@@ -43,7 +43,9 @@ const (
 func (m *msgServer) reserveIdempotency(ctx context.Context, conversationID string, msg *sdkws.MsgData) (dupResp *pbmsg.SendMsgResp, err error) {
 	// 服务端 API 代发消息（MsgFrom=SysMsgType）的 ClientMsgID 由服务端按发送者生成，
 	// 不具备客户端重试语义，跳过幂等检查，避免把不同业务消息误判为重复。
-	if msg.MsgFrom == constant.SysMsgType {
+	// 通话记录消息是例外：它的 ClientMsgID 由 call_id 派生，必须靠幂等记录保证
+	// 「同一通话只有一条消息」，否则 RTC 侧重试会产生重复记录。
+	if msg.MsgFrom == constant.SysMsgType && !msgcontent.IsCallRecord(msg.ContentType) {
 		return nil, nil
 	}
 	record, created, err := m.MsgDatabase.ReserveMsgIdempotency(ctx, conversationID, msg)
@@ -99,7 +101,7 @@ func (m *msgServer) reserveIdempotency(ctx context.Context, conversationID strin
 // releaseIdempotency 在 Kafka 生产失败后释放本次 RESERVED 占位，避免记录永久卡住、
 // 以及客户端重试时被误判为“已成功”。
 func (m *msgServer) releaseIdempotency(ctx context.Context, conversationID string, msg *sdkws.MsgData) {
-	if msg.MsgFrom == constant.SysMsgType {
+	if msg.MsgFrom == constant.SysMsgType && !msgcontent.IsCallRecord(msg.ContentType) {
 		return
 	}
 	if err := m.MsgDatabase.ReleaseMsgIdempotency(ctx, conversationID, msg); err != nil {
@@ -257,7 +259,11 @@ func (m *msgServer) sendMsgSingleChat(ctx context.Context, req *pbmsg.SendMsgReq
 	}
 	isSend := true
 	isNotification := msgprocessor.IsNotificationByMsg(req.MsgData)
-	if !isNotification {
+	// 通话记录消息由服务端在通话终结后生成，用户是被动接收方：
+	// 不能因为被叫关闭了会话接收/免打扰就把自己的通话历史丢掉，
+	// 也不能因为通话期间刚被拉黑就让双方都看不到这条记录（关系在 start_call 已校验）。
+	isCallRecord := isServerGeneratedMsg(req.MsgData) && msgcontent.IsCallRecord(req.MsgData.ContentType)
+	if !isNotification && !isCallRecord {
 		// 非好友私聊统一在这里做陌生人消息策略校验：WebSocket 与 HTTP send_msg
 		// 最终都走 SendMsg → sendMsgSingleChat，因此无法绕过。
 		if err := m.checkStrangerMsgPermission(ctx, req.MsgData); err != nil {

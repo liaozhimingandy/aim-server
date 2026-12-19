@@ -16,6 +16,7 @@ package msg
 
 import (
 	"context"
+	"aim/aim-server/pkg/common/msgcontent"
 	"aim/aim-server/pkg/common/servererrs"
 	"github.com/aim-im/aim-tools/utils/datautil"
 	"github.com/aim-im/aim-tools/utils/encrypt"
@@ -71,6 +72,13 @@ type MessageRevoked struct {
 func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgReq) error {
 	switch data.MsgData.SessionType {
 	case constant.SingleChatType:
+		// 通话记录（123/124）只能由服务端在通话终结后生成：
+		// 客户端可以填任意 contentType 发单聊消息，若不在这里拦截，
+		// 任何人都能伪造一条"你和他通过话"的记录写进对方会话。
+		if msgcontent.IsCallRecord(data.MsgData.ContentType) && !isServerGeneratedMsg(data.MsgData) {
+			return servererrs.ErrNoPermission.WrapMsg(
+				"call record content type is reserved for server", "contentType", data.MsgData.ContentType)
+		}
 		if datautil.Contain(data.MsgData.SendID, m.config.Share.IMAdminUserID...) {
 			return nil
 		}
@@ -116,6 +124,17 @@ func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgRe
 		if groupInfo.Status == constant.GroupStatusDismissed &&
 			data.MsgData.ContentType != constant.GroupDismissedNotification {
 			return servererrs.ErrDismissedAlready.Wrap()
+		}
+		// 群通话记录（123/124）只能由服务端在群通话终结后生成（MsgFrom=SysMsgType）：
+		//   - 客户端伪造 → 拒绝（与单聊一致，不能凭空写一条"群通话记录"进群会话）；
+		//   - 服务端生成 → 直接放行：发送者是发起者（可能已退群），不受群成员/禁言校验约束，
+		//     消息可见性仍完全服从 AIM 现有群消息历史权限（谁能读群历史由群成员关系决定）。
+		if msgcontent.IsCallRecord(data.MsgData.ContentType) {
+			if !isServerGeneratedMsg(data.MsgData) {
+				return servererrs.ErrNoPermission.WrapMsg(
+					"call record content type is reserved for server", "contentType", data.MsgData.ContentType)
+			}
+			return nil
 		}
 		if groupInfo.GroupType == constant.SuperGroup {
 			return nil

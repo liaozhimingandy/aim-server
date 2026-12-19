@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -18,6 +17,10 @@ type livekitVideoGrant struct {
 	CanPublish     bool   `json:"canPublish"`
 	CanSubscribe   bool   `json:"canSubscribe"`
 	CanPublishData bool   `json:"canPublishData"`
+	// CanPublishSources 是发布源白名单（LiveKit 官方 grant 字段）。群通话按
+	// callType 使用最小权限：语音只允许麦克风，视频允许麦克风+摄像头。
+	// 单人通话不填该字段，保持已验证的 token 内容不变。
+	CanPublishSources []string `json:"canPublishSources,omitempty"`
 }
 
 type livekitClaims struct {
@@ -39,11 +42,50 @@ type JoinToken struct {
 	ExpiresAt int64  `json:"expiresAt"`
 }
 
+// checkLiveKitReady 在推进 accept 之前确认能签出 token，避免状态推进后才发现配置缺失。
+func (s *Service) checkLiveKitReady() error {
+	if s.cfg.LiveKitAPIKey == "" || s.cfg.LiveKitAPISecret == "" || s.cfg.LiveKitURL == "" {
+		return ErrRTCDisabled
+	}
+	return nil
+}
+
+// authorizeDevice 校验 (userID, deviceID, callID) 三者关系：
+//   - 主叫：deviceID 必须等于 start_call 时登记的主叫设备；
+//   - 被叫：必须已接听（connected），且 deviceID 必须等于 accept 时登记的接听设备；
+//   - 同一用户的其它设备一律拒绝，不能凭 userID 共享同一通话。
+func authorizeDevice(call *Call, userID, deviceID string) error {
+	if deviceID == "" {
+		return ErrInvalidArgs
+	}
+	switch userID {
+	case call.CallerID:
+		if call.CallerDevice == "" || deviceID != call.CallerDevice {
+			return ErrDeviceUnauthorized
+		}
+		return nil
+	case call.CalleeID:
+		if call.State != StateConnected {
+			return ErrStateConflict
+		}
+		if call.CalleeDevice == "" || deviceID != call.CalleeDevice {
+			return ErrDeviceUnauthorized
+		}
+		return nil
+	default:
+		return ErrNoPermission
+	}
+}
+
 // IssueToken 为通话参与者签发 LiveKit token。
-// 主叫在 ringing/connected 阶段可拿 token（便于提前预热）；被叫必须已接听（connected）。
+// 主叫在 ringing/connected 阶段可拿 token（便于提前预热）；被叫必须已接听。
+// identity 只能由服务端用 userID + deviceID 生成，客户端无法选择或覆盖。
 func (s *Service) IssueToken(ctx context.Context, callID, userID, deviceID string) (*JoinToken, error) {
-	if s.db == nil || s.cfg.LiveKitAPIKey == "" || s.cfg.LiveKitAPISecret == "" {
+	if s.db == nil {
 		return nil, ErrRTCDisabled
+	}
+	if err := s.checkLiveKitReady(); err != nil {
+		return nil, err
 	}
 	call, err := s.GetCall(ctx, callID)
 	if err != nil {
@@ -55,11 +97,19 @@ func (s *Service) IssueToken(ctx context.Context, callID, userID, deviceID strin
 	if !call.IsActive() {
 		return nil, ErrCallTerminated
 	}
-	if userID == call.CalleeID && call.State != StateConnected {
-		return nil, ErrStateConflict
+	if err := authorizeDevice(call, userID, deviceID); err != nil {
+		return nil, err
 	}
-	if deviceID == "" {
-		deviceID = "default"
+	return s.buildJoinToken(ctx, call, userID, deviceID)
+}
+
+// buildJoinToken 只做签名，不读库，便于在 accept 事务里签名后再提交。
+func (s *Service) buildJoinToken(_ context.Context, call *Call, userID, deviceID string) (*JoinToken, error) {
+	if err := s.checkLiveKitReady(); err != nil {
+		return nil, err
+	}
+	if err := authorizeDevice(call, userID, deviceID); err != nil {
+		return nil, err
 	}
 	identity := participantIdentity(userID, deviceID)
 	ttl := s.cfg.TokenTTLSeconds
@@ -108,6 +158,11 @@ func (s *Service) signLiveKitToken(room, identity string, now time.Time, ttl tim
 			CanPublishData: true,
 		},
 	}
+	return signClaims(s.cfg.LiveKitAPISecret, claims)
+}
+
+// signClaims 是 signLiveKitToken 的通用版本，供 RoomService 的 admin token 复用。
+func signClaims(secret string, claims any) (string, error) {
 	header := map[string]string{"alg": "HS256", "typ": "JWT"}
 	headerJSON, err := json.Marshal(header)
 	if err != nil {
@@ -119,11 +174,7 @@ func (s *Service) signLiveKitToken(room, identity string, now time.Time, ttl tim
 	}
 	enc := base64.RawURLEncoding
 	unsigned := enc.EncodeToString(headerJSON) + "." + enc.EncodeToString(claimsJSON)
-	mac := hmac.New(sha256.New, []byte(s.cfg.LiveKitAPISecret))
+	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(unsigned))
-	sig := enc.EncodeToString(mac.Sum(nil))
-	if sig == "" {
-		return "", fmt.Errorf("rtc: empty signature")
-	}
-	return unsigned + "." + sig, nil
+	return unsigned + "." + enc.EncodeToString(mac.Sum(nil)), nil
 }

@@ -33,7 +33,7 @@ func (ws *WsServer) ChangeOnlineStatus(concurrent int) {
 		changeStatus[i] = make([]UserState, 0, 100)
 	}
 
-	mergeTicker := time.NewTicker(time.Second)
+	mergeTicker := time.NewTicker(100 * time.Millisecond)
 
 	local2pb := func(u UserState) *pbuser.UserOnlineStatus {
 		return &pbuser.UserOnlineStatus{

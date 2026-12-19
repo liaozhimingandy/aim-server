@@ -12,9 +12,6 @@ cp -a "$ROOT_DIR/config/." "$OUT_DIR/"
 
 # GitHub Actions service containers expose Redis without AUTH.
 sed -i.bak 's/^password: .*/password: ""/' "$OUT_DIR/redis.yml"
-# The smoke test does not configure an offline push provider; leaving geTui
-# selected would trip the fail-fast credential validation at startup.
-sed -i.bak 's/^enable: geTui$/enable: none/' "$OUT_DIR/aim-push.yml"
 # Static service discovery cannot use auto-assigned API ports.
 sed -i.bak 's/autoSetPorts: true/autoSetPorts: false/' "$OUT_DIR/aim-api.yml"
 # Avoid a second listener in the single-service smoke test.

@@ -54,6 +54,19 @@ func prommetricsGin() gin.HandlerFunc {
 	}
 }
 
+// ginParseOperationIDSkipWebhook 与 mw.GinParseOperationID 一致，但放行 LiveKit Webhook：
+// LiveKit 投递请求不会携带 AIM 的 operationID 头，Webhook 通过独立 JWT 验签保护。
+func ginParseOperationIDSkipWebhook() gin.HandlerFunc {
+	operationID := mw.GinParseOperationID()
+	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodPost && strings.HasPrefix(c.Request.URL.Path, "/rtc/webhook/") {
+			c.Next()
+			return
+		}
+		operationID(c)
+	}
+}
+
 func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, config *Config) (*gin.Engine, error) {
 	authConn, err := client.GetConn(ctx, config.Share.RpcRegisterName.Auth)
 	if err != nil {
@@ -97,7 +110,7 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 	case BestSpeed:
 		r.Use(gzip.Gzip(gzip.BestSpeed))
 	}
-	r.Use(prommetricsGin(), gin.RecoveryWithWriter(gin.DefaultErrorWriter, mw.GinPanicErr), mw.CorsHandler(), mw.GinParseOperationID(), GinParseToken(rpcli.NewAuthClient(authConn)))
+	r.Use(prommetricsGin(), gin.RecoveryWithWriter(gin.DefaultErrorWriter, mw.GinPanicErr), mw.CorsHandler(), ginParseOperationIDSkipWebhook(), GinParseToken(rpcli.NewAuthClient(authConn)))
 	u := NewUserApi(user.NewUserClient(userConn), client, config.Share.RpcRegisterName)
 	m := NewMessageApi(msg.NewMsgClient(msgConn), rpcli.NewUserClient(userConn), rpcli.NewConversationClient(conversationConn), config.Share.IMAdminUserID)
 	userRouterGroup := r.Group("/user")
@@ -283,6 +296,14 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 			return nil, err
 		}
 		rtcService.Start(ctx)
+		rtcService.SetRelationChecker(NewRTCRelationChecker(relation.NewFriendClient(friendConn)))
+		if len(config.Share.IMAdminUserID) > 0 {
+			rtcService.SetNotifier(NewRTCNotifier(msg.NewMsgClient(msgConn), config.Share.IMAdminUserID[0]))
+			// 群通话事件复用同一 Notifier（同一 IM WebSocket BusinessNotification 通道）。
+			rtcService.SetGroupNotifier(NewRTCNotifier(msg.NewMsgClient(msgConn), config.Share.IMAdminUserID[0]))
+		}
+		// 通话记录消息走现有 IM 消息发送链路（持久化/Seq/Kafka/推送/离线同步）。
+		rtcService.SetCallRecordWriter(NewRTCCallRecordWriter(msg.NewMsgClient(msgConn)))
 		rtcAPI := NewRTCApi(rtcService)
 		rtcGroup := r.Group("/rtc")
 		rtcGroup.POST("/start_call", rtcAPI.StartCall)
@@ -293,6 +314,21 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		rtcGroup.POST("/get_call_state", rtcAPI.GetCallState)
 		rtcGroup.POST("/get_incoming_calls", rtcAPI.ListIncoming)
 		rtcGroup.POST("/get_token", rtcAPI.GetToken)
+		// 第四阶段：群组语音/视频通话（复用现有群聊体系、单人 RTC 基础设施与 IM 消息体系）
+		rtcGroup.POST("/group/start_call", rtcAPI.StartGroupCall)
+		rtcGroup.POST("/group/invite", rtcAPI.InviteGroupMembers)
+		rtcGroup.POST("/group/accept_call", rtcAPI.AcceptGroupCall)
+		rtcGroup.POST("/group/reject_call", rtcAPI.RejectGroupCall)
+		rtcGroup.POST("/group/join_call", rtcAPI.JoinGroupCall)
+		rtcGroup.POST("/group/leave_call", rtcAPI.LeaveGroupCall)
+		rtcGroup.POST("/group/end_call", rtcAPI.EndGroupCall)
+		rtcGroup.POST("/group/remove_member", rtcAPI.RemoveGroupCallMember)
+		rtcGroup.POST("/group/get_call_state", rtcAPI.GetGroupCallState)
+		rtcGroup.POST("/group/get_participants", rtcAPI.GetGroupCallParticipants)
+		rtcGroup.POST("/group/get_incoming_calls", rtcAPI.ListIncomingGroupCalls)
+		rtcGroup.POST("/group/report_connection", rtcAPI.ReportGroupConnection)
+		// 第五阶段：LiveKit 服务端 Webhook（走 LiveKit JWT 验签，不走 AIM 用户 token）。
+		rtcGroup.POST("/webhook/livekit", rtcAPI.LiveKitWebhook)
 	}
 
 	{
@@ -349,4 +385,6 @@ func GinParseToken(authClient *rpcli.AuthClient) gin.HandlerFunc {
 var Whitelist = []string{
 	"/auth/get_admin_token",
 	"/auth/parse_token",
+	// 第五阶段：LiveKit Webhook 使用 LiveKit API Secret 签名的 JWT 验签，不解析 AIM 用户 token。
+	"/rtc/webhook/",
 }

@@ -31,6 +31,8 @@ func ApiInit(listener net.Listener) error {
 		apiCounter,
 		httpCounter,
 	)
+	// 第五阶段：RTC 媒体生命周期指标复用同一 API registry 与监听端口。
+	cs = append(cs, RTCCollectors()...)
 	return Init(apiRegistry, listener, commonPath, promhttp.HandlerFor(apiRegistry, promhttp.HandlerOpts{}), cs...)
 }
 

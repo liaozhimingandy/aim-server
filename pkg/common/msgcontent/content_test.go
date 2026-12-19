@@ -47,11 +47,11 @@ func TestValidatePicture(t *testing.T) {
 	}
 
 	bad := []string{
-		`hello`,                    // 纯文字冒充图片
-		`{"fileName":"a.png"}`,     // 没有任何 url
-		`{"url":""}`,               // 空 url
-		`{"url":"x"`,               // 非法 JSON
-		`not json at all`,          // 非 JSON
+		`hello`,                // 纯文字冒充图片
+		`{"fileName":"a.png"}`, // 没有任何 url
+		`{"url":""}`,           // 空 url
+		`{"url":"x"`,           // 非法 JSON
+		`not json at all`,      // 非 JSON
 	}
 	for _, content := range bad {
 		if err := v(constant.Picture, content); err == nil {
@@ -145,5 +145,32 @@ func TestValidateTooLarge(t *testing.T) {
 	big := strings.Repeat("a", MaxContentBytes+1)
 	if err := v(constant.Text, big); err == nil {
 		t.Fatal("oversized text should fail")
+	}
+}
+
+// 通话记录由服务端生成，内容必须带 callID/callType/status，
+// 否则客户端无法渲染出"已接通/已取消/未接听"这类语义。
+func TestValidateCallRecord(t *testing.T) {
+	valid := `{"callID":"c1","callType":"audio","status":"completed","initiatorID":"a","receiverID":"b","duration":12}`
+	for _, ct := range []int32{constant.VoiceCall, constant.VideoCall} {
+		if err := v(ct, valid); err != nil {
+			t.Fatalf("contentType %d valid call record should pass: %v", ct, err)
+		}
+		if !IsCallRecord(ct) {
+			t.Fatalf("IsCallRecord(%d) = false", ct)
+		}
+	}
+	for _, content := range []string{
+		`{"callType":"audio","status":"completed"}`, // 缺 callID
+		`{"callID":"c1","status":"completed"}`,      // 缺 callType
+		`{"callID":"c1","callType":"audio"}`,        // 缺 status
+		`completed`,                                 // 纯文本冒充结构化消息
+	} {
+		if err := v(constant.VoiceCall, content); err == nil {
+			t.Fatalf("invalid call record %s should fail", content)
+		}
+	}
+	if IsCallRecord(constant.Text) || IsCallRecord(constant.Custom) {
+		t.Fatal("ordinary content types must not be treated as call records")
 	}
 }

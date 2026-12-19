@@ -69,4 +69,21 @@ var (
 	ErrIOSBackgroundPushErr = errs.NewCodeError(IOSBackgroundPushErr, "ios background push err")
 
 	ErrFileUploadedExpired = errs.NewCodeError(FileUploadedExpiredError, "FileUploadedExpiredError")
+
+	// RTC 通话错误。1801-1807 独立于网关 1601-1604，避免错误语义串台。
+	ErrRTCCallNotFound   = errs.NewCodeError(RTCCallNotFoundError, "RTCCallNotFound")
+	ErrRTCStateConflict  = errs.NewCodeError(RTCStateConflictError, "RTCStateConflict")
+	ErrRTCNoPermission   = errs.NewCodeError(RTCNoPermissionError, "RTCNoPermission")
+	ErrRTCCallBusy       = errs.NewCodeError(RTCCallBusyError, "RTCCallBusy")
+	ErrRTCCallTerminated = errs.NewCodeError(RTCCallTerminatedError, "RTCCallTerminated")
+	ErrRTCDisabled       = errs.NewCodeError(RTCDisabledError, "RTCDisabled")
+	ErrRTCInvalidArgs    = errs.NewCodeError(RTCInvalidArgsError, "RTCInvalidArgs")
+	ErrRTCDeviceUnauthorized = errs.NewCodeError(RTCDeviceUnauthorized, "RTCDeviceUnauthorized")
+
+	// 群组通话错误
+	ErrRTCGroupCallNotFound   = errs.NewCodeError(RTCGroupCallNotFoundError, "RTCGroupCallNotFound")
+	ErrRTCGroupCallFull       = errs.NewCodeError(RTCGroupCallFullError, "RTCGroupCallFull")
+	ErrRTCGroupCallActive     = errs.NewCodeError(RTCGroupCallActiveError, "RTCGroupCallActive")
+	ErrRTCNotGroupMember      = errs.NewCodeError(RTCNotGroupMemberError, "RTCNotGroupMember")
+	ErrRTCGroupCallForbidden  = errs.NewCodeError(RTCGroupCallForbiddenError, "RTCGroupCallForbidden")
 )

@@ -24,6 +24,8 @@
 //     字段名按本文档固定的 schema；
 //   - 自定义消息（110 Custom / 107 Merger / 114 Quote）：content 是 JSON 对象，
 //     结构由业务自行约定；
+//   - 通话记录（123 VoiceCall / 124 VideoCall）：content 是服务端生成的通话终态快照，
+//     只在通话结束后由 AIM Server 写入，客户端不能自行构造发送。
 //   - 通知类（1000+）、以及 111/113/121/122 等协议类消息不在本包校验范围内。
 //
 // 校验放在 SendMsg 入口，避免「文本被塞进图片消息」「纯文字冒充结构化消息」这类
@@ -47,23 +49,31 @@ type kind int
 
 const (
 	kindRawText kind = iota // UTF-8 原文
-	kindJSON               // JSON 对象
-	kindOpaque             // 不校验
+	kindJSON                // JSON 对象
+	kindOpaque              // 不校验
 )
 
 // contentTypeName 只用于错误信息，方便定位是哪种消息被拒绝。
 var contentTypeName = map[int32]string{
-	constant.Text:     "text",
-	constant.Picture:  "picture",
-	constant.Voice:    "voice",
-	constant.Video:    "video",
-	constant.File:     "file",
-	constant.AtText:   "at_text",
-	constant.Merger:   "merger",
-	constant.Card:     "card",
-	constant.Location: "location",
-	constant.Custom:   "custom",
-	constant.Quote:    "quote",
+	constant.Text:      "text",
+	constant.Picture:   "picture",
+	constant.Voice:     "voice",
+	constant.Video:     "video",
+	constant.File:      "file",
+	constant.AtText:    "at_text",
+	constant.Merger:    "merger",
+	constant.Card:      "card",
+	constant.Location:  "location",
+	constant.Custom:    "custom",
+	constant.Quote:     "quote",
+	constant.VoiceCall: "voice_call",
+	constant.VideoCall: "video_call",
+}
+
+// IsCallRecord 判定该内容类型是否为服务端生成的通话记录消息。
+// 通话记录只允许 AIM Server 内部链路写入，客户端伪造必须被拒绝。
+func IsCallRecord(contentType int32) bool {
+	return contentType == constant.VoiceCall || contentType == constant.VideoCall
 }
 
 // requiredAny 描述某类消息必须命中的字段（支持 sourcePicture.url 这种路径写法）。
@@ -86,6 +96,12 @@ var requiredAny = map[int32][][]string{
 	constant.AtText: {
 		{"text"},
 	},
+	constant.VoiceCall: {
+		{"callID"},
+	},
+	constant.VideoCall: {
+		{"callID"},
+	},
 }
 
 func kindOf(contentType int32) kind {
@@ -93,7 +109,8 @@ func kindOf(contentType int32) kind {
 	case constant.Text:
 		return kindRawText
 	case constant.AtText, constant.Picture, constant.Voice, constant.Video, constant.File,
-		constant.Card, constant.Location, constant.Custom, constant.Merger, constant.Quote:
+		constant.Card, constant.Location, constant.Custom, constant.Merger, constant.Quote,
+		constant.VoiceCall, constant.VideoCall:
 		return kindJSON
 	default:
 		return kindOpaque
@@ -140,6 +157,16 @@ func Validate(contentType int32, content []byte) error {
 			}
 			if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
 				return fmt.Errorf("location content out of range: latitude=%v longitude=%v", lat, lng)
+			}
+			return nil
+		}
+		if IsCallRecord(contentType) {
+			// 通话记录没有"等价字段"，callID/callType/status 必须同时存在：
+			// 少了任何一个，客户端都无法判断这是哪通电话、是语音还是视频、最终是什么结果。
+			for _, field := range []string{"callID", "callType", "status"} {
+				if isEmpty(lookup(obj, field)) {
+					return fmt.Errorf("%s content requires %s", nameOf(contentType), field)
+				}
 			}
 			return nil
 		}

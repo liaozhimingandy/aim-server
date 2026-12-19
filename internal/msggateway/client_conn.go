@@ -192,7 +192,7 @@ func (c *websocketClientConn) pingHandler(appData string) error {
 }
 
 func (c *websocketClientConn) pongHandler(string) error {
-	return nil
+	return c.setReadDeadline()
 }
 
 func (c *websocketClientConn) doPing(d time.Duration) {

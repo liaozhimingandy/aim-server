@@ -95,4 +95,22 @@ const (
 
 	// S3 error codes.
 	FileUploadedExpiredError = 1701 // Upload expired
+
+	// RTC call error codes. 不能复用 1601-1604：那是长连接网关的错误码，
+	// 复用会导致 errs 无法区分 "网关参数错误" 和 "通话状态冲突"。
+	RTCCallNotFoundError   = 1801 // 通话不存在
+	RTCStateConflictError  = 1802 // 通话状态冲突
+	RTCNoPermissionError   = 1803 // 不是该通话参与者
+	RTCCallBusyError       = 1804 // 任一方已有进行中的通话
+	RTCCallTerminatedError = 1805 // 通话已结束
+	RTCDisabledError       = 1806 // RTC 未启用或 LiveKit 未配置
+	RTCInvalidArgsError    = 1807 // 通话参数非法（自己打自己、callType 非法等）
+	RTCDeviceUnauthorized  = 1808 // 设备未获授权：不是本通话为该用户绑定的设备
+
+	// 群组通话错误码（1809-1813），延续 RTC 段，避免与 1601-1604 / 1201-1206 冲突。
+	RTCGroupCallNotFoundError  = 1809 // 群通话不存在
+	RTCGroupCallFullError      = 1810 // 群通话人数已满
+	RTCGroupCallActiveError    = 1811 // 该群已有进行中的群通话
+	RTCNotGroupMemberError     = 1812 // 非群成员 / 群不存在 / 群已解散
+	RTCGroupCallForbiddenError = 1813 // 群权限不足（禁言成员、非管理员执行管理动作等）
 )
