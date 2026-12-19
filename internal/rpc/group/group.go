@@ -1030,7 +1030,14 @@ func (s *groupServer) SetGroupInfo(ctx context.Context, req *pbgroup.SetGroupInf
 			return nil, err
 		}
 		if !(opMember.RoleLevel == constant.GroupOwner || opMember.RoleLevel == constant.GroupAdmin) {
-			return nil, errs.ErrNoPermission.WrapMsg("no group owner or admin")
+			// 产品要求：群名称群内所有成员都能改，其余资料（头像 / 简介 / 群公告 / Ex 配置）
+			// 仍然只有群主和管理员能改，普通成员带上其它字段一律拒绝。
+			if req.GroupInfoForSet.FaceURL != "" || req.GroupInfoForSet.Introduction != "" ||
+				req.GroupInfoForSet.Notification != "" || req.GroupInfoForSet.Ex != nil ||
+				req.GroupInfoForSet.NeedVerification != nil || req.GroupInfoForSet.LookMemberInfo != nil ||
+				req.GroupInfoForSet.ApplyMemberFriend != nil {
+				return nil, errs.ErrNoPermission.WrapMsg("no group owner or admin")
+			}
 		}
 		if err := s.PopulateGroupMember(ctx, opMember); err != nil {
 			return nil, err
