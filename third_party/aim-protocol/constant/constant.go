@@ -25,6 +25,12 @@ const (
 	CustomOnlineOnly             = 120
 	ReactionMessageModifier      = 121
 	ReactionMessageDeleter       = 122
+
+	// 通话记录消息：由 AIM Server 在通话进入终态后生成，是普通会话消息，
+	// 复用消息持久化、Seq 分配、推送与离线同步链路。客户端不可自行发送。
+	VoiceCall = 123
+	VideoCall = 124
+
 	Common                       = 200
 	GroupMsg                     = 201
 	SignalMsg                    = 202
