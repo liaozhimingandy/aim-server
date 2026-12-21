@@ -417,6 +417,12 @@ var Whitelist = []string{
 	"/auth/qr/create",
 	"/auth/qr/poll",
 	"/auth/qr/cancel",
+	// 需要 AIM Access Token 的接口：统一由 authn.requireAIM 校验 Authorization: Bearer，
+	// 不走上面基于旧 token 头的 GinParseToken，否则会被拦截成「header must have token」。
+	"/auth/qr/scan",
+	"/auth/qr/confirm",
+	"/auth/devices/",
+	"/auth/logout",
 	// 第五阶段：LiveKit Webhook 使用 LiveKit API Secret 签名的 JWT 验签，不解析 AIM 用户 token。
 	"/rtc/webhook/",
 }
