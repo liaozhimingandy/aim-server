@@ -1,0 +1,118 @@
+package model
+
+import (
+	"errors"
+	"time"
+)
+
+// 认证域的存储层语义错误：由 model 统一声明，pg 实现与业务层共同引用，
+// 避免业务层为了判断「未找到」而依赖具体数据库实现。
+var (
+	ErrNotFound               = errors.New("model: record not found")
+	ErrDeviceBoundToOtherUser = errors.New("model: device already bound to another user")
+	ErrRefreshTokenReused     = errors.New("model: refresh token already used")
+	ErrStateConflict          = errors.New("model: state transition conflict")
+)
+
+// 设备类型与状态常量：与迁移 0012 的 check 约束保持一致。
+const (
+	DeviceTypeAndroid = "android"
+	DeviceTypeIOS     = "ios"
+	DeviceTypeWeb     = "web"
+	DeviceTypeDesktop = "desktop"
+
+	DeviceStatusActive  = "active"
+	DeviceStatusRevoked = "revoked"
+
+	SessionStatusActive  = "active"
+	SessionStatusRevoked = "revoked"
+	SessionStatusExpired = "expired"
+
+	QRStatusWaiting   = "WAITING"
+	QRStatusScanned   = "SCANNED"
+	QRStatusConfirmed = "CONFIRMED"
+	QRStatusCompleted = "COMPLETED"
+	QRStatusRejected  = "REJECTED"
+	QRStatusExpired   = "EXPIRED"
+	QRStatusCancelled = "CANCELLED"
+)
+
+// Device 是 AIM 的独立设备模型（不再是 user.ex 里的字符串）。
+// DeviceID 由客户端生成并持久化，全局唯一；一台设备同一时间只绑定一个有效用户。
+type Device struct {
+	ID           string
+	UserID       string
+	DeviceID     string
+	DeviceType   string
+	DeviceName   string
+	Platform     string
+	OSVersion    string
+	AppVersion   string
+	Status       string
+	FirstLoginAt time.Time
+	LastLoginAt  time.Time
+	LastActiveAt time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// IsMobile 表示该设备类型是否允许直接使用 Logto 登录。
+func (d *Device) IsMobile() bool {
+	return d.DeviceType == DeviceTypeAndroid || d.DeviceType == DeviceTypeIOS
+}
+
+// AuthSession 是 AIM 会话：一个设备的一次登录。
+// AIM Access Token 的 session_id 声明指向这里，撤销设备即撤销其全部会话。
+type AuthSession struct {
+	ID            string
+	UserID        string
+	DeviceID      string
+	Platform      string
+	Status        string
+	CreatedAt     time.Time
+	LastRefreshAt *time.Time
+	ExpiresAt     time.Time
+	RevokedAt     *time.Time
+	RevokeReason  string
+}
+
+// RefreshToken 只保存 SHA-256 哈希；明文只在签发那一刻返回给客户端一次。
+type RefreshToken struct {
+	ID           string
+	SessionID    string
+	UserID       string
+	DeviceID     string
+	TokenHash    string
+	IssuedAt     time.Time
+	ExpiresAt    time.Time
+	UsedAt       *time.Time
+	RotatedTo    string
+	RevokedAt    *time.Time
+	RevokeReason string
+}
+
+// QRLogin 是 Web/Desktop 扫码登录状态机的一条记录。
+type QRLogin struct {
+	QRLoginID      string
+	Ticket         string
+	Status         string
+	UserID         string
+	PollSecretHash string
+	DeviceID       string
+	DeviceType     string
+	DeviceName     string
+	Platform       string
+	OSVersion      string
+	AppVersion     string
+	IP             string
+	ClientUA       string
+	SessionID      string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	ScannedAt      *time.Time
+	ConfirmedAt    *time.Time
+	CompletedAt    *time.Time
+	RejectedAt     *time.Time
+	CancelledAt    *time.Time
+	ClaimedAt      *time.Time
+}

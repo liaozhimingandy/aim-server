@@ -34,6 +34,7 @@ type Config struct {
 	Share     config.Share
 	Discovery config.Discovery
 	Postgres  config.Postgres
+	Redis     config.Redis
 	RTC       config.RTC
 }
 

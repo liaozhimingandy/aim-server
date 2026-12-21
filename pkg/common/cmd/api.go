@@ -38,6 +38,7 @@ func NewApiCmd() *ApiCmd {
 		ShareFileName:           &apiConfig.Share,
 		DiscoveryConfigFilename: &apiConfig.Discovery,
 		PostgresConfigFileName:  &apiConfig.Postgres,
+		RedisConfigFileName:     &apiConfig.Redis,
 		AimRTCCfgFileName:       &apiConfig.RTC,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))

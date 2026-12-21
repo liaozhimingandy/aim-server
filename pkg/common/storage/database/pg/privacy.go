@@ -19,10 +19,12 @@ func NewPrivacy(db *DB) database.Privacy {
 	return &PrivacyStore{db: db}
 }
 
+// GetPolicy 读取用户的陌生人消息策略。策略列已并入 users（0011），
+// 不再单独查 user_privacy_settings；用户不存在时返回 defaultPolicy。
 func (p *PrivacyStore) GetPolicy(ctx context.Context, userID string, defaultPolicy int32) (int32, error) {
 	var policy int32
 	err := p.db.conn(ctx).QueryRow(ctx,
-		`select stranger_msg_policy from user_privacy_settings where user_id=$1`, userID).Scan(&policy)
+		`select stranger_msg_policy from users where user_id=$1`, userID).Scan(&policy)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return defaultPolicy, nil
@@ -32,13 +34,18 @@ func (p *PrivacyStore) GetPolicy(ctx context.Context, userID string, defaultPoli
 	return policy, nil
 }
 
+// SetPolicy 写入用户的陌生人消息策略（直接更新 users 行）。
+// 用户不存在时返回 ErrRecordNotFound，避免像旧表那样凭空插入一条没有用户主体的记录。
 func (p *PrivacyStore) SetPolicy(ctx context.Context, userID string, policy int32) error {
-	_, err := p.db.conn(ctx).Exec(ctx,
-		`insert into user_privacy_settings(user_id, stranger_msg_policy, create_time, update_time)
-		 values($1,$2,now(),now())
-		 on conflict (user_id) do update set stranger_msg_policy=excluded.stranger_msg_policy, update_time=now()`,
-		userID, policy)
-	return errs.Wrap(err)
+	tag, err := p.db.conn(ctx).Exec(ctx,
+		`update users set stranger_msg_policy=$2, update_time=now() where user_id=$1`, userID, policy)
+	if err != nil {
+		return errs.Wrap(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errs.Wrap(database.ErrRecordNotFound)
+	}
+	return nil
 }
 
 const strangerRequestSelectSQL = `select from_user_id, to_user_id, status, msg_count, create_time, update_time

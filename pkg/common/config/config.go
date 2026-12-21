@@ -448,7 +448,9 @@ type TLSConfig struct {
 }
 
 type API struct {
-	Api struct {
+	// Authn 是 Logto 统一认证与二维码登录的服务端配置。
+	Authn Authn `mapstructure:"authn"`
+	Api   struct {
 		ListenIP         string `mapstructure:"listenIP"`
 		Ports            []int  `mapstructure:"ports"`
 		CompressionLevel int    `mapstructure:"compressionLevel"`
@@ -459,6 +461,40 @@ type API struct {
 		Ports        []int  `mapstructure:"ports"`
 		GrafanaURL   string `mapstructure:"grafanaURL"`
 	} `mapstructure:"prometheus"`
+}
+
+// Authn 描述 AIM 统一认证（Logto）与扫码登录的配置。
+// 只有 AIM Server 持有这些配置；客户端只知道自己那个 Logto Application 的 App ID 与回调地址。
+type Authn struct {
+	// AutoProvision 表示 Logto 首次登录时自动创建对应 AIM 用户。
+	AutoProvision bool `mapstructure:"autoProvision"`
+	Logto         struct {
+		// Issuer 必须来自真实 Logto 部署（Discovery 文档里的 issuer），不猜配置。
+		Issuer string `mapstructure:"issuer"`
+		// ClientID 是移动端专用 Logto Application 的 App ID：
+		// 配置后只有该应用签发的令牌可以换取 AIM Token，Web/Desktop 应用即使存在也无法登录。
+		ClientID string `mapstructure:"clientId"`
+		// Audiences 允许的 Logto API Resource indicator。
+		Audiences []string `mapstructure:"audiences"`
+		// RequireAudience 为 true 时访问令牌必须带 aud 且命中 Audiences。
+		RequireAudience bool `mapstructure:"requireAudience"`
+		// AllowOpaqueToken 允许 Logto 默认签发的不可解析访问令牌（服务端改用 userinfo 校验）。
+		AllowOpaqueToken bool `mapstructure:"allowOpaqueToken"`
+	} `mapstructure:"logto"`
+	TokenPolicy struct {
+		// AccessTokenMinutes 是 AIM Access Token 有效期。
+		AccessTokenMinutes int `mapstructure:"accessTokenMinutes"`
+		// RefreshTokenDays 是 AIM Refresh Token 有效期。
+		RefreshTokenDays int `mapstructure:"refreshTokenDays"`
+	} `mapstructure:"tokenPolicy"`
+	QRLogin struct {
+		// ExpireSeconds 是二维码有效期（默认 120 秒，可配置）。
+		ExpireSeconds int `mapstructure:"expireSeconds"`
+		// PollIntervalMillis 是建议的轮询间隔（默认 2000ms）。
+		PollIntervalMillis int `mapstructure:"pollIntervalMillis"`
+		// TicketPrefix 是二维码内容前缀，默认 aim://login。
+		TicketPrefix string `mapstructure:"ticketPrefix"`
+	} `mapstructure:"qrLogin"`
 }
 
 type CronTask struct {

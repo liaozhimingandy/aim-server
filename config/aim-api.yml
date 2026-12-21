@@ -18,3 +18,25 @@ prometheus:
   # This address can be accessed via a browser
   grafanaURL: http://127.0.0.1:13000/
 
+authn:
+  # 首次 Logto 登录时自动创建对应 AIM 用户（仅移动端链路）
+  autoProvision: true
+  logto:
+    # 必须与 Discovery 文档里的 issuer 完全一致（Logto 的 issuer 带 /oidc 后缀）
+    issuer: "https://account.alsoapp.com/oidc"
+    # 移动端专用 Logto Application 的 App ID：只有它签发的令牌能换 AIM Token
+    clientId: "tgepy9wjp0tufuwnkl4o7"
+    audiences: []
+    requireAudience: false
+    # Logto 原生应用默认签发不可解析（非 JWT）的访问令牌，服务端改用 userinfo 校验
+    allowOpaqueToken: true
+  tokenPolicy:
+    accessTokenMinutes: 120
+    refreshTokenDays: 30
+  qrLogin:
+    # 二维码有效期（秒）
+    expireSeconds: 120
+    # 建议轮询间隔（毫秒）
+    pollIntervalMillis: 2000
+    ticketPrefix: "aim://login"
+

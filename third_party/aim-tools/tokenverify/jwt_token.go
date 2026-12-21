@@ -27,6 +27,11 @@ const secondBefore = 5
 type Claims struct {
 	UserID     string
 	PlatformID int // login platform
+	// DeviceID / SessionID 是 AIM 统一认证引入的扩展声明：
+	// 缺失时（历史令牌）按空处理，保持对既有令牌的向后兼容。
+	DeviceID  string
+	SessionID string
+	TokenType string
 	jwt.RegisteredClaims
 }
 

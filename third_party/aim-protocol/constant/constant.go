@@ -390,7 +390,8 @@ const (
 	MsgStatusFiltered    = 5
 )
 
-// 陌生人消息策略（接收者侧隐私设置）。数值同时用于 user_privacy_settings.stranger_msg_policy。
+// 陌生人消息策略（接收者侧隐私设置）。数值同时用于 users.stranger_msg_policy
+// （原 user_privacy_settings.stranger_msg_policy，0011 迁移后已并入 users）。
 const (
 	// StrangerMsgPolicyFriendsOnly 仅好友可以发消息。
 	StrangerMsgPolicyFriendsOnly = 0

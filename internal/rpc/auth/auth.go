@@ -30,6 +30,7 @@ import (
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/controller"
+	"aim/aim-server/pkg/common/storage/cache/cachekey"
 	pbauth "github.com/aim-im/aim-protocol/auth"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/msggateway"
@@ -43,6 +44,7 @@ import (
 type authServer struct {
 	pbauth.UnimplementedAuthServer
 	authDatabase   controller.AuthDatabase
+	rdb            redis.UniversalClient
 	RegisterCenter discovery.SvcDiscoveryRegistry
 	config         *Config
 	userClient     *rpcli.UserClient
@@ -66,6 +68,7 @@ func Start(ctx context.Context, config *Config, client discovery.SvcDiscoveryReg
 	}
 	pbauth.RegisterAuthServer(server, &authServer{
 		RegisterCenter: client,
+		rdb:            rdb,
 		authDatabase: controller.NewAuthDatabase(
 			redis2.NewTokenCacheModel(rdb, config.RpcConfig.TokenPolicy.Expire),
 			config.Share.Secret,
@@ -139,6 +142,17 @@ func (s *authServer) parseToken(ctx context.Context, tokensString string) (claim
 	claims, err = tokenverify.GetClaimFromToken(tokensString, authverify.Secret(s.config.Share.Secret))
 	if err != nil {
 		return nil, err
+	}
+	// 设备撤销 / 登出后，Access Token 在过期前语法仍然有效，必须先查会话撤销黑名单。
+	// Redis 不可用时按"已撤销"处理（fail closed），宁可让客户端刷新令牌，也不放行已撤销会话。
+	if claims.SessionID != "" && s.rdb != nil {
+		revoked, rerr := s.rdb.Exists(ctx, cachekey.GetRevokedSessionKey(claims.SessionID)).Result()
+		if rerr != nil {
+			return nil, servererrs.ErrTokenKicked.WrapMsg("session revocation check failed: " + rerr.Error())
+		}
+		if revoked > 0 {
+			return nil, servererrs.ErrTokenKicked.Wrap()
+		}
 	}
 	isAdmin := authverify.IsManagerUserID(claims.UserID, s.config.Share.IMAdminUserID)
 	if isAdmin {

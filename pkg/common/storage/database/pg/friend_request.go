@@ -68,6 +68,9 @@ func (f *FriendRequestStore) Delete(ctx context.Context, fromUserID, toUserID st
 
 var friendRequestColumns = map[string]bool{
 	"handle_result": true, "req_msg": true, "handler_user_id": true, "handle_msg": true, "handle_time": true, "ex": true,
+	// 重新发起好友申请时 controller 会把 create_time 刷新为当前时间（与 Create 的 on conflict 分支保持一致），
+	// 之前漏了这个列导致重复申请直接报 unsupported column: create_time。
+	"create_time": true,
 }
 
 func (f *FriendRequestStore) UpdateByMap(ctx context.Context, formUserID, toUserID string, args map[string]any) error {

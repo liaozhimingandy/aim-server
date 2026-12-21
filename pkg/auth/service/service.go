@@ -1,0 +1,283 @@
+// Package service 是 AIM 统一认证的核心业务层：
+// Logto 令牌交换、AIM 会话与 Token 生命周期、设备管理、二维码登录状态机。
+//
+// 分层约定：
+//   - 只依赖 Store / RevocationStore / TokenRegistry / Kicker 四个接口，方便单测与替换；
+//   - 所有安全判断都在这一层完成，HTTP 层只做参数解析与错误映射；
+//   - 不做任何「客户端说自己是移动端就信」的推断：移动端身份来自 Logto 令牌 + 专用 Application 校验。
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"aim/aim-server/pkg/auth/aimtoken"
+	"aim/aim-server/pkg/auth/logto"
+	"aim/aim-server/pkg/common/storage/model"
+)
+
+// 业务错误：HTTP 层据此映射状态码与提示语。
+var (
+	ErrUnauthorized       = errors.New("auth: unauthorized")
+	ErrMobileOnly         = errors.New("auth: logto login is allowed on mobile clients only")
+	ErrDeviceBound        = errors.New("auth: device is bound to another user")
+	ErrDeviceRevoked      = errors.New("auth: device has been revoked")
+	ErrSessionRevoked     = errors.New("auth: session has been revoked")
+	ErrInvalidRefresh     = errors.New("auth: invalid or expired refresh token")
+	ErrRefreshReused      = errors.New("auth: refresh token replay detected")
+	ErrQRNotFound         = errors.New("auth: qr login not found or expired")
+	ErrQRState            = errors.New("auth: qr login state transition rejected")
+	ErrQRForbidden        = errors.New("auth: qr login is not owned by current user")
+	ErrQRAlreadyClaimed   = errors.New("auth: qr login credentials already claimed")
+	ErrPollSecretInvalid  = errors.New("auth: invalid poll secret")
+	ErrTooManyPolls       = errors.New("auth: too many polls, slow down")
+	ErrDeviceNotFound     = errors.New("auth: device not found")
+	ErrInvalidDeviceInput = errors.New("auth: invalid device input")
+)
+
+// Store 是认证域的持久化契约，由 pg.AuthStore 实现。
+type Store interface {
+	FindUserIDByAccountID(ctx context.Context, accountID string) (string, error)
+	BindAccountID(ctx context.Context, userID, accountID string) error
+	CreateUserWithAccount(ctx context.Context, userID, nickname, faceURL, accountID string) error
+	UpdateUserProfile(ctx context.Context, userID, nickname, faceURL string) error
+	TakeUser(ctx context.Context, userID string) (nickname, faceURL string, err error)
+
+	UpsertDevice(ctx context.Context, id string, d *model.Device) (*model.Device, error)
+	TakeDevice(ctx context.Context, deviceID string) (*model.Device, error)
+	ListDevices(ctx context.Context, userID string) ([]*model.Device, error)
+	RevokeDevice(ctx context.Context, userID, deviceID, reason string, now time.Time) (*model.Device, []string, error)
+	TouchDevice(ctx context.Context, deviceID string) error
+
+	CreateSession(ctx context.Context, v *model.AuthSession) error
+	TakeSession(ctx context.Context, id string) (*model.AuthSession, error)
+	MarkSessionRefreshed(ctx context.Context, id string, expiresAt time.Time) error
+	RevokeSessions(ctx context.Context, sessionIDs []string, reason string, now time.Time) error
+	ActiveSessionIDsByDevice(ctx context.Context, userID, deviceID string) ([]string, error)
+	ActiveSessionIDsByUser(ctx context.Context, userID string) ([]string, error)
+
+	CreateRefreshToken(ctx context.Context, v *model.RefreshToken) error
+	ConsumeRefreshToken(ctx context.Context, tokenHash, rotatedTo string) (*model.RefreshToken, error)
+
+	CreateQRLogin(ctx context.Context, v *model.QRLogin) error
+	TakeQRLogin(ctx context.Context, qrLoginID string) (*model.QRLogin, error)
+	TakeQRLoginByTicket(ctx context.Context, ticket string) (*model.QRLogin, error)
+	MarkQRScanned(ctx context.Context, qrLoginID, userID string) (*model.QRLogin, error)
+	MarkQRConfirmed(ctx context.Context, qrLoginID, userID string) (*model.QRLogin, error)
+	MarkQRRejected(ctx context.Context, qrLoginID, userID string) (*model.QRLogin, error)
+	MarkQRCancelled(ctx context.Context, qrLoginID string) (*model.QRLogin, error)
+	ClaimQRLogin(ctx context.Context, qrLoginID, sessionID string) (*model.QRLogin, error)
+}
+
+// RevocationStore 记录被撤销的会话，让尚未过期的 Access Token 立即失效。
+// LogtoVerifier 抽象 Logto 令牌校验，便于替换实现与测试。
+type LogtoVerifier interface {
+	VerifyAccessToken(ctx context.Context, raw string) (*logto.Identity, error)
+}
+
+// RevocationStore 抽象被撤销会话的存储。
+type RevocationStore interface {
+	MarkRevoked(ctx context.Context, sessionIDs []string, ttl time.Duration) error
+	IsRevoked(ctx context.Context, sessionID string) (bool, error)
+}
+
+// TokenRegistry 把 AIM Access Token 写入既有 Redis 白名单，保证 IM 业务（RPC/HTTP/WS）认得它。
+type TokenRegistry interface {
+	SetTokenFlagEx(ctx context.Context, userID string, platformID int, token string, flag int) error
+}
+
+// Kicker 负责踢掉指定用户在某个平台的 WebSocket 连接。
+type Kicker interface {
+	Kick(ctx context.Context, userID string, platformID int32) error
+}
+
+// Config 是认证服务的可调参数。
+type Config struct {
+	LoginQRTicketPrefix string
+	QRExpire            time.Duration
+	QRPollInterval      time.Duration
+	AccessTTL           time.Duration
+	RefreshTTL          time.Duration
+	// AutoProvision 是否在首次登录时自动创建 AIM 用户。
+	AutoProvision bool
+	// NewUserID 生成新的 AIM user_id（可在测试中替换）。
+	NewUserID func() string
+}
+
+// Service 是统一认证服务。
+type Service struct {
+	store      Store
+	revocation RevocationStore
+	registry   TokenRegistry
+	kicker     Kicker
+	logto      LogtoVerifier
+	tokens     *aimtoken.Signer
+	cfg        Config
+
+	pollMu    sync.Mutex
+	pollCount map[string]*pollBucket
+	now       func() time.Time
+}
+
+type pollBucket struct {
+	count int
+	reset time.Time
+}
+
+// New 构造服务。
+func New(store Store, revocation RevocationStore, registry TokenRegistry, kicker Kicker,
+	logtoClient LogtoVerifier, tokens *aimtoken.Signer, cfg Config) *Service {
+	if cfg.LoginQRTicketPrefix == "" {
+		cfg.LoginQRTicketPrefix = "aim://login"
+	}
+	if cfg.QRExpire <= 0 {
+		cfg.QRExpire = 120 * time.Second
+	}
+	if cfg.QRPollInterval <= 0 {
+		cfg.QRPollInterval = 2 * time.Second
+	}
+	if cfg.NewUserID == nil {
+		cfg.NewUserID = defaultUserID
+	}
+	return &Service{
+		store: store, revocation: revocation, registry: registry, kicker: kicker,
+		logto: logtoClient, tokens: tokens, cfg: cfg,
+		pollCount: make(map[string]*pollBucket),
+		now:       time.Now,
+	}
+}
+
+// SetClock 仅用于测试注入。
+func (s *Service) SetClock(f func() time.Time) { s.now = f }
+
+// --------------------------------------------------------------- 参数对象 ---
+
+// DeviceInput 是客户端上报的设备信息。平台字段仅用于展示与 IM 平台号映射，
+// 不作为「是否移动端」的安全依据（安全依据来自 Logto 令牌）。
+type DeviceInput struct {
+	DeviceID   string `json:"device_id"`
+	DeviceType string `json:"device_type"`
+	DeviceName string `json:"device_name"`
+	Platform   string `json:"platform"`
+	OSVersion  string `json:"os_version"`
+	AppVersion string `json:"app_version"`
+}
+
+// TokenPair 是下发给客户端的 AIM 令牌。
+type TokenPair struct {
+	UserID           string
+	DeviceID         string
+	SessionID        string
+	AccessToken      string
+	RefreshToken     string
+	AccessExpiresAt  time.Time
+	RefreshExpiresAt time.Time
+	Nickname         string
+	FaceURL          string
+}
+
+// LoginResult 是交换/刷新接口的返回。
+type LoginResult struct {
+	TokenPair
+	Platform string
+}
+
+func (s *Service) platformID(deviceType string) int {
+	switch deviceType {
+	case model.DeviceTypeAndroid:
+		return androidPlatformID
+	case model.DeviceTypeIOS:
+		return iosPlatformID
+	case model.DeviceTypeWeb:
+		return webPlatformID
+	case model.DeviceTypeDesktop:
+		return desktopPlatformID
+	default:
+		return webPlatformID
+	}
+}
+
+// 平台号与 aim-protocol/constant 对齐（此处用常量值而非包引用，避免业务层多一个依赖方向）。
+const (
+	iosPlatformID     = 1
+	androidPlatformID = 2
+	desktopPlatformID = 3
+	webPlatformID     = 5
+)
+
+// validateDeviceInput 校验设备上报字段：设备 ID 必须是客户端生成的稳定标识。
+func validateDeviceInput(in DeviceInput) error {
+	if !validDeviceID(in.DeviceID) {
+		return ErrInvalidDeviceInput
+	}
+	d := strings.ToLower(strings.TrimSpace(in.DeviceType))
+	switch d {
+	case model.DeviceTypeAndroid, model.DeviceTypeIOS, model.DeviceTypeWeb, model.DeviceTypeDesktop:
+		return nil
+	default:
+		return ErrInvalidDeviceInput
+	}
+}
+
+// validDeviceID 限制长度与字符集，避免把任意内容写进全局唯一的 device_id。
+func validDeviceID(id string) bool {
+	if len(id) < 8 || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func defaultUserID() string {
+	raw, err := aimtoken.RandomToken(9)
+	if err != nil {
+		return "u_" + time.Now().Format("20060102150405")
+	}
+	// 去掉 base64url 里的 - 和 _，得到人可读的 user_id。
+	raw = strings.NewReplacer("-", "", "_", "").Replace(raw)
+	return "u_" + strings.ToLower(raw)
+}
+func (s *Service) resolveUser(ctx context.Context, identity *logto.Identity) (string, string, string, error) {
+	userID, err := s.store.FindUserIDByAccountID(ctx, identity.Subject)
+	if err == nil {
+		nickname, faceURL, nerr := s.store.TakeUser(ctx, userID)
+		if nerr != nil && !errors.Is(nerr, model.ErrNotFound) {
+			return "", "", "", nerr
+		}
+		return userID, nickname, faceURL, nil
+	}
+	if !errors.Is(err, model.ErrNotFound) {
+		return "", "", "", err
+	}
+	if !s.cfg.AutoProvision {
+		return "", "", "", ErrUnauthorized
+	}
+	newID := s.cfg.NewUserID()
+	if err := s.store.CreateUserWithAccount(ctx, newID, "", "", identity.Subject); err != nil {
+		// 并发首次登录可能被另一个请求抢先建好，回查一次即可。
+		if uid, ferr := s.store.FindUserIDByAccountID(ctx, identity.Subject); ferr == nil {
+			return uid, "", "", nil
+		}
+		return "", "", "", err
+	}
+	return newID, "", "", nil
+}
+
+func isNotFound(err error) bool {
+	return errors.Is(err, errNotFound)
+}
+
+// errNotFound 由 pg 层的 ErrNotFound 映射而来，避免业务层直接依赖 pg 包。
+var errNotFound = errors.New("not found")
+
+// SetNotFoundSentinel 允许在装配时把存储层的「未找到」错误绑定进来。
+func SetNotFoundSentinel(err error) { errNotFound = err }

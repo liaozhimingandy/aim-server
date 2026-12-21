@@ -213,6 +213,31 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		authRouterGroup.POST("/force_logout", a.ForceLogout)
 
 	}
+
+	// Logto 统一认证 / AIM 令牌 / 设备管理 / 扫码登录
+	// 说明：这一组走 AIM 自己的会话与设备模型，和上面的管理员代发 token 链路并存。
+	if authn, err := NewAuthnApi(ctx, config, client); err != nil {
+		log.ZWarn(ctx, "unified auth (logto) disabled", err)
+	} else {
+		authGroup := r.Group("/auth")
+		// 不需要 AIM 登录态的接口：Logto 交换、刷新、扫码发起/轮询/取消。
+		// 它们各自有自己的凭据（Logto Token / Refresh Token / poll_secret），由业务层校验。
+		authGroup.POST("/logto/exchange", authn.ExchangeLogto)
+		authGroup.POST("/token/refresh", authn.RefreshToken)
+		authGroup.POST("/qr/create", authn.QRCreate)
+		authGroup.POST("/qr/poll", authn.QRPoll)
+		authGroup.POST("/qr/cancel", authn.QRCancel)
+
+		// 需要 AIM Access Token 的接口。
+		authed := authGroup.Group("")
+		authed.Use(authn.requireAIM)
+		authed.POST("/qr/scan", authn.QRScan)
+		authed.POST("/qr/confirm", authn.QRConfirm)
+		authed.GET("/devices", authn.Devices)
+		authed.POST("/devices/:device_id/revoke", authn.RevokeDevice)
+		authed.POST("/logout", authn.Logout)
+		authed.POST("/logout-all", authn.LogoutAll)
+	}
 	// Third service
 	{
 		t := NewThirdApi(third.NewThirdClient(thirdConn), config.API.Prometheus.GrafanaURL)
@@ -385,6 +410,13 @@ func GinParseToken(authClient *rpcli.AuthClient) gin.HandlerFunc {
 var Whitelist = []string{
 	"/auth/get_admin_token",
 	"/auth/parse_token",
+	// Logto 统一认证：这些接口各自校验自己的凭据（Logto Token / Refresh Token / poll_secret），
+	// 不能用 AIM Token 中间件统一解析，否则移动端带着 Logto Token 交换会被直接拒绝。
+	"/auth/logto/exchange",
+	"/auth/token/refresh",
+	"/auth/qr/create",
+	"/auth/qr/poll",
+	"/auth/qr/cancel",
 	// 第五阶段：LiveKit Webhook 使用 LiveKit API Secret 签名的 JWT 验签，不解析 AIM 用户 token。
 	"/rtc/webhook/",
 }
