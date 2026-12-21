@@ -30,7 +30,7 @@ func (b *BlackStore) Create(ctx context.Context, blacks []*model.Black) error {
 			ct = time.Now()
 		}
 		batch.Queue(
-			`insert into blacklist(owner_user_id, block_user_id, add_source, operator_user_id, ex, create_time)
+			`insert into im_blacklist(owner_user_id, block_user_id, add_source, operator_user_id, ex, create_time)
 			 values($1,$2,$3,$4,$5,$6) on conflict (owner_user_id, block_user_id) do nothing`,
 			v.OwnerUserID, v.BlockUserID, v.AddSource, v.OperatorUserID, v.Ex, ct)
 	}
@@ -43,13 +43,13 @@ func (b *BlackStore) Delete(ctx context.Context, blacks []*model.Black) error {
 	}
 	batch := &pgx.Batch{}
 	for _, v := range blacks {
-		batch.Queue(`delete from blacklist where owner_user_id=$1 and block_user_id=$2`,
+		batch.Queue(`delete from im_blacklist where owner_user_id=$1 and block_user_id=$2`,
 			v.OwnerUserID, v.BlockUserID)
 	}
 	return execBatch(ctx, b.db.conn(ctx), batch)
 }
 
-const blackSelectSQL = `select owner_user_id, block_user_id, add_source, operator_user_id, ex, create_time from blacklist`
+const blackSelectSQL = `select owner_user_id, block_user_id, add_source, operator_user_id, ex, create_time from im_blacklist`
 
 func scanBlacks(rs pgx.Rows) ([]*model.Black, error) {
 	var out []*model.Black
@@ -113,7 +113,7 @@ func (b *BlackStore) Take(ctx context.Context, ownerUserID, blockUserID string) 
 
 func (b *BlackStore) FindOwnerBlacks(ctx context.Context, ownerUserID string, p pagination.Pagination) (int64, []*model.Black, error) {
 	var total int64
-	if err := b.db.conn(ctx).QueryRow(ctx, `select count(*) from blacklist where owner_user_id=$1`, ownerUserID).Scan(&total); err != nil {
+	if err := b.db.conn(ctx).QueryRow(ctx, `select count(*) from im_blacklist where owner_user_id=$1`, ownerUserID).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	rs, err := b.db.conn(ctx).Query(ctx, blackSelectSQL+` where owner_user_id=$1 order by create_time desc limit $2 offset $3`,
@@ -140,7 +140,7 @@ func (b *BlackStore) FindOwnerBlackInfos(ctx context.Context, ownerUserID string
 }
 
 func (b *BlackStore) FindBlackUserIDs(ctx context.Context, ownerUserID string) ([]string, error) {
-	rs, err := b.db.conn(ctx).Query(ctx, `select block_user_id from blacklist where owner_user_id=$1`, ownerUserID)
+	rs, err := b.db.conn(ctx).Query(ctx, `select block_user_id from im_blacklist where owner_user_id=$1`, ownerUserID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}

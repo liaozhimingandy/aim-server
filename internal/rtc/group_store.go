@@ -52,7 +52,7 @@ func getGroupInfoFrom(ctx context.Context, q rowQuerier, groupID string) (*Group
 	var g GroupInfo
 	err := q.QueryRow(ctx, `
 		SELECT group_id, status, group_type, creator_user_id
-		  FROM app_group WHERE group_id = $1`, groupID).Scan(&g.GroupID, &g.Status, &g.GroupType, &g.OwnerID)
+		  FROM im_group WHERE group_id = $1`, groupID).Scan(&g.GroupID, &g.Status, &g.GroupType, &g.OwnerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errGroupNotFound
 	}

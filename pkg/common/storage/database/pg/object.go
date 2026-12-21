@@ -24,7 +24,7 @@ func (o *ObjectStore) SetObject(ctx context.Context, obj *model.Object) error {
 		ct = time.Now()
 	}
 	_, err := o.db.conn(ctx).Exec(ctx,
-		`insert into object(name, user_id, hash, engine, key, size, content_type, group_name, create_time)
+		`insert into im_object(name, user_id, hash, engine, key, size, content_type, group_name, create_time)
 		 values($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		 on conflict (name, user_id) do update set hash=excluded.hash, engine=excluded.engine, key=excluded.key,
 		 size=excluded.size, content_type=excluded.content_type, group_name=excluded.group_name, create_time=excluded.create_time`,
@@ -32,7 +32,7 @@ func (o *ObjectStore) SetObject(ctx context.Context, obj *model.Object) error {
 	return errs.Wrap(err)
 }
 
-const objectSelectSQL = `select name, user_id, hash, engine, key, size, content_type, group_name, create_time from object`
+const objectSelectSQL = `select name, user_id, hash, engine, key, size, content_type, group_name, create_time from im_object`
 
 func scanObjects(rs pgx.Rows) ([]*model.Object, error) {
 	var out []*model.Object
@@ -72,7 +72,7 @@ func (o *ObjectStore) Delete(ctx context.Context, engine string, names []string)
 	if len(names) == 0 {
 		return nil
 	}
-	_, err := o.db.conn(ctx).Exec(ctx, `delete from object where engine=$1 and name = any($2)`, engine, names)
+	_, err := o.db.conn(ctx).Exec(ctx, `delete from im_object where engine=$1 and name = any($2)`, engine, names)
 	return errs.Wrap(err)
 }
 
@@ -93,13 +93,13 @@ func (o *ObjectStore) FindExpirationObject(ctx context.Context, engine string, e
 
 func (o *ObjectStore) GetKeyCount(ctx context.Context, engine, key string) (int64, error) {
 	var total int64
-	err := o.db.conn(ctx).QueryRow(ctx, `select count(*) from object where engine=$1 and key=$2`, engine, key).Scan(&total)
+	err := o.db.conn(ctx).QueryRow(ctx, `select count(*) from im_object where engine=$1 and key=$2`, engine, key).Scan(&total)
 	return total, errs.Wrap(err)
 }
 
 func (o *ObjectStore) GetEngineCount(ctx context.Context, engine string) (int64, error) {
 	var total int64
-	err := o.db.conn(ctx).QueryRow(ctx, `select count(*) from object where engine=$1`, engine).Scan(&total)
+	err := o.db.conn(ctx).QueryRow(ctx, `select count(*) from im_object where engine=$1`, engine).Scan(&total)
 	return total, errs.Wrap(err)
 }
 
@@ -113,6 +113,6 @@ func (o *ObjectStore) GetEngineInfo(ctx context.Context, engine string, limit, s
 }
 
 func (o *ObjectStore) UpdateEngine(ctx context.Context, oldEngine, oldName, newEngine string) error {
-	_, err := o.db.conn(ctx).Exec(ctx, `update object set engine=$3 where engine=$1 and name=$2`, oldEngine, oldName, newEngine)
+	_, err := o.db.conn(ctx).Exec(ctx, `update im_object set engine=$3 where engine=$1 and name=$2`, oldEngine, oldName, newEngine)
 	return errs.Wrap(err)
 }

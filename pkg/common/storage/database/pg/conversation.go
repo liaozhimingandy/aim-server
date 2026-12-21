@@ -23,7 +23,7 @@ func NewConversation(db *DB) database.Conversation {
 
 const conversationSelectSQL = `select owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt,
  is_pinned, is_private_chat, burn_duration, group_at_type, attached_info, ex, max_seq, min_seq, create_time,
- is_msg_destruct, msg_destruct_time, latest_msg_destruct_time from conversation`
+ is_msg_destruct, msg_destruct_time, latest_msg_destruct_time from im_conversation`
 
 func scanConversations(rs pgx.Rows) ([]*model.Conversation, error) {
 	var out []*model.Conversation
@@ -54,7 +54,7 @@ func (c *ConversationStore) Create(ctx context.Context, conversations []*model.C
 			latest = v.LatestMsgDestructTime
 		}
 		if _, err := c.db.conn(ctx).Exec(ctx,
-			`insert into conversation(owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt,
+			`insert into im_conversation(owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt,
 			 is_pinned, is_private_chat, burn_duration, group_at_type, attached_info, ex, max_seq, min_seq, create_time,
 			 is_msg_destruct, msg_destruct_time, latest_msg_destruct_time)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
@@ -92,7 +92,7 @@ func (c *ConversationStore) UpdateByMap(ctx context.Context, userIDs []string, c
 		return 0, err
 	}
 	vals = append(vals, userIDs, conversationID)
-	tag, err := c.db.conn(ctx).Exec(ctx, fmt.Sprintf("update conversation set %s, update_time=now() where owner_user_id = any($%d) and conversation_id=$%d",
+	tag, err := c.db.conn(ctx).Exec(ctx, fmt.Sprintf("update im_conversation set %s, update_time=now() where owner_user_id = any($%d) and conversation_id=$%d",
 		joinSets(sets), len(vals)-1, len(vals)), vals...)
 	if err != nil {
 		return 0, errs.Wrap(err)
@@ -107,7 +107,7 @@ func (c *ConversationStore) UpdateByMap(ctx context.Context, userIDs []string, c
 
 func (c *ConversationStore) Update(ctx context.Context, conversation *model.Conversation) error {
 	_, err := c.db.conn(ctx).Exec(ctx,
-		`insert into conversation(owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt,
+		`insert into im_conversation(owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt,
 		 is_pinned, is_private_chat, burn_duration, group_at_type, attached_info, ex, max_seq, min_seq, create_time,
 		 is_msg_destruct, msg_destruct_time, latest_msg_destruct_time)
 		 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
@@ -153,7 +153,7 @@ func (c *ConversationStore) FindUserID(ctx context.Context, userIDs []string, co
 		return nil, nil
 	}
 	rs, err := c.db.conn(ctx).Query(ctx,
-		`select distinct owner_user_id from conversation where owner_user_id = any($1) and conversation_id = any($2)`,
+		`select distinct owner_user_id from im_conversation where owner_user_id = any($1) and conversation_id = any($2)`,
 		userIDs, conversationIDs)
 	if err != nil {
 		return nil, errs.Wrap(err)
@@ -163,7 +163,7 @@ func (c *ConversationStore) FindUserID(ctx context.Context, userIDs []string, co
 }
 
 func (c *ConversationStore) FindUserIDAllConversationID(ctx context.Context, userID string) ([]string, error) {
-	rs, err := c.db.conn(ctx).Query(ctx, `select conversation_id from conversation where owner_user_id=$1 order by update_time desc`, userID)
+	rs, err := c.db.conn(ctx).Query(ctx, `select conversation_id from im_conversation where owner_user_id=$1 order by update_time desc`, userID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -172,7 +172,7 @@ func (c *ConversationStore) FindUserIDAllConversationID(ctx context.Context, use
 }
 
 func (c *ConversationStore) FindUserIDAllNotNotifyConversationID(ctx context.Context, userID string) ([]string, error) {
-	rs, err := c.db.conn(ctx).Query(ctx, `select conversation_id from conversation where owner_user_id=$1 and recv_msg_opt<>0`, userID)
+	rs, err := c.db.conn(ctx).Query(ctx, `select conversation_id from im_conversation where owner_user_id=$1 and recv_msg_opt<>0`, userID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -181,7 +181,7 @@ func (c *ConversationStore) FindUserIDAllNotNotifyConversationID(ctx context.Con
 }
 
 func (c *ConversationStore) FindUserIDAllPinnedConversationID(ctx context.Context, userID string) ([]string, error) {
-	rs, err := c.db.conn(ctx).Query(ctx, `select conversation_id from conversation where owner_user_id=$1 and is_pinned`, userID)
+	rs, err := c.db.conn(ctx).Query(ctx, `select conversation_id from im_conversation where owner_user_id=$1 and is_pinned`, userID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -210,7 +210,7 @@ func (c *ConversationStore) FindConversationID(ctx context.Context, userID strin
 		return nil, nil
 	}
 	rs, err := c.db.conn(ctx).Query(ctx,
-		`select conversation_id from conversation where owner_user_id=$1 and conversation_id = any($2)`, userID, conversationIDs)
+		`select conversation_id from im_conversation where owner_user_id=$1 and conversation_id = any($2)`, userID, conversationIDs)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -229,7 +229,7 @@ func (c *ConversationStore) FindUserIDAllConversations(ctx context.Context, user
 
 func (c *ConversationStore) FindRecvMsgUserIDs(ctx context.Context, conversationID string, recvOpts []int) ([]string, error) {
 	rs, err := c.db.conn(ctx).Query(ctx,
-		`select owner_user_id from conversation where conversation_id=$1 and recv_msg_opt = any($2)`,
+		`select owner_user_id from im_conversation where conversation_id=$1 and recv_msg_opt = any($2)`,
 		conversationID, recvOpts)
 	if err != nil {
 		return nil, errs.Wrap(err)
@@ -240,7 +240,7 @@ func (c *ConversationStore) FindRecvMsgUserIDs(ctx context.Context, conversation
 
 func (c *ConversationStore) GetUserRecvMsgOpt(ctx context.Context, ownerUserID, conversationID string) (int, error) {
 	var opt int
-	err := c.db.conn(ctx).QueryRow(ctx, `select recv_msg_opt from conversation where owner_user_id=$1 and conversation_id=$2`,
+	err := c.db.conn(ctx).QueryRow(ctx, `select recv_msg_opt from im_conversation where owner_user_id=$1 and conversation_id=$2`,
 		ownerUserID, conversationID).Scan(&opt)
 	if err == pgx.ErrNoRows {
 		return 0, errs.Wrap(database.ErrRecordNotFound)
@@ -249,7 +249,7 @@ func (c *ConversationStore) GetUserRecvMsgOpt(ctx context.Context, ownerUserID, 
 }
 
 func (c *ConversationStore) GetAllConversationIDs(ctx context.Context) ([]string, error) {
-	rs, err := c.db.conn(ctx).Query(ctx, `select distinct conversation_id from conversation`)
+	rs, err := c.db.conn(ctx).Query(ctx, `select distinct conversation_id from im_conversation`)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -259,12 +259,12 @@ func (c *ConversationStore) GetAllConversationIDs(ctx context.Context) ([]string
 
 func (c *ConversationStore) GetAllConversationIDsNumber(ctx context.Context) (int64, error) {
 	var total int64
-	err := c.db.conn(ctx).QueryRow(ctx, `select count(distinct conversation_id) from conversation`).Scan(&total)
+	err := c.db.conn(ctx).QueryRow(ctx, `select count(distinct conversation_id) from im_conversation`).Scan(&total)
 	return total, errs.Wrap(err)
 }
 
 func (c *ConversationStore) PageConversationIDs(ctx context.Context, p pagination.Pagination) ([]string, error) {
-	rs, err := c.db.conn(ctx).Query(ctx, `select distinct conversation_id from conversation order by conversation_id limit $1 offset $2`,
+	rs, err := c.db.conn(ctx).Query(ctx, `select distinct conversation_id from im_conversation order by conversation_id limit $1 offset $2`,
 		p.GetShowNumber(), (p.GetPageNumber()-1)*p.GetShowNumber())
 	if err != nil {
 		return nil, errs.Wrap(err)
@@ -299,7 +299,7 @@ func (c *ConversationStore) GetConversationIDsNeedDestruct(ctx context.Context) 
 
 func (c *ConversationStore) GetConversationNotReceiveMessageUserIDs(ctx context.Context, conversationID string) ([]string, error) {
 	rs, err := c.db.conn(ctx).Query(ctx,
-		`select owner_user_id from conversation where conversation_id=$1 and recv_msg_opt<>0`, conversationID)
+		`select owner_user_id from im_conversation where conversation_id=$1 and recv_msg_opt<>0`, conversationID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}

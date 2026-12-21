@@ -24,7 +24,7 @@ func NewPrivacy(db *DB) database.Privacy {
 func (p *PrivacyStore) GetPolicy(ctx context.Context, userID string, defaultPolicy int32) (int32, error) {
 	var policy int32
 	err := p.db.conn(ctx).QueryRow(ctx,
-		`select stranger_msg_policy from app_user where user_id=$1`, userID).Scan(&policy)
+		`select stranger_msg_policy from im_user where user_id=$1`, userID).Scan(&policy)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return defaultPolicy, nil
@@ -38,7 +38,7 @@ func (p *PrivacyStore) GetPolicy(ctx context.Context, userID string, defaultPoli
 // 用户不存在时返回 ErrRecordNotFound，避免像旧表那样凭空插入一条没有用户主体的记录。
 func (p *PrivacyStore) SetPolicy(ctx context.Context, userID string, policy int32) error {
 	tag, err := p.db.conn(ctx).Exec(ctx,
-		`update app_user set stranger_msg_policy=$2, update_time=now() where user_id=$1`, userID, policy)
+		`update im_user set stranger_msg_policy=$2, update_time=now() where user_id=$1`, userID, policy)
 	if err != nil {
 		return errs.Wrap(err)
 	}

@@ -38,7 +38,7 @@ func NewAuthStore(db *DB) *AuthStore { return &AuthStore{db: db} }
 // FindUserIDByAccountID 返回 account_id 对应的 AIM user_id。
 func (s *AuthStore) FindUserIDByAccountID(ctx context.Context, accountID string) (string, error) {
 	var userID string
-	err := s.db.conn(ctx).QueryRow(ctx, `select user_id from app_user where account_id = $1`, accountID).Scan(&userID)
+	err := s.db.conn(ctx).QueryRow(ctx, `select user_id from im_user where account_id = $1`, accountID).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -48,7 +48,7 @@ func (s *AuthStore) FindUserIDByAccountID(ctx context.Context, accountID string)
 // BindAccountID 把 account_id 绑定到已存在的 AIM 用户（历史用户首次登录时使用）。
 func (s *AuthStore) BindAccountID(ctx context.Context, userID, accountID string) error {
 	tag, err := s.db.conn(ctx).Exec(ctx,
-		`update app_user set account_id = $2, update_time = now()
+		`update im_user set account_id = $2, update_time = now()
           where user_id = $1 and (account_id is null or account_id = $2)`, userID, accountID)
 	if err != nil {
 		return errs.Wrap(err)
@@ -57,7 +57,7 @@ func (s *AuthStore) BindAccountID(ctx context.Context, userID, accountID string)
 		// 要么用户不存在，要么该账号已被别的 user 绑定。
 		var exists bool
 		if err := s.db.conn(ctx).QueryRow(ctx,
-			`select exists(select 1 from app_user where user_id = $1)`, userID).Scan(&exists); err != nil {
+			`select exists(select 1 from im_user where user_id = $1)`, userID).Scan(&exists); err != nil {
 			return errs.Wrap(err)
 		}
 		if !exists {
@@ -76,12 +76,12 @@ func (s *AuthStore) CreateUserWithAccount(ctx context.Context, userID, nickname,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx,
-		`insert into app_user(user_id, nickname, face_url, account_id, create_time, update_time)
+		`insert into im_user(user_id, nickname, face_url, account_id, create_time, update_time)
 		 values($1,$2,$3,$4,now(),now())
 		 on conflict (user_id) do nothing`, userID, nickname, faceURL, accountID); err != nil {
 		return errs.Wrap(err)
 	}
-	if _, err := tx.Exec(ctx, `update app_user set account_id = $2, update_time = now() where user_id = $1 and account_id is null`,
+	if _, err := tx.Exec(ctx, `update im_user set account_id = $2, update_time = now() where user_id = $1 and account_id is null`,
 		userID, accountID); err != nil {
 		return errs.Wrap(err)
 	}
@@ -94,7 +94,7 @@ func (s *AuthStore) UpdateUserProfile(ctx context.Context, userID, nickname, fac
 		return nil
 	}
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`update app_user set nickname = coalesce(nullif($2,''), nickname),
+		`update im_user set nickname = coalesce(nullif($2,''), nickname),
 		                   face_url = coalesce(nullif($3,''), face_url),
 		                   update_time = now()
 		  where user_id = $1`, userID, nickname, faceURL)
@@ -103,7 +103,7 @@ func (s *AuthStore) UpdateUserProfile(ctx context.Context, userID, nickname, fac
 
 // TakeUser 读取 AIM 用户基础信息（昵称、头像）。
 func (s *AuthStore) TakeUser(ctx context.Context, userID string) (nickname, faceURL string, err error) {
-	err = s.db.conn(ctx).QueryRow(ctx, `select nickname, face_url from app_user where user_id = $1`, userID).
+	err = s.db.conn(ctx).QueryRow(ctx, `select nickname, face_url from im_user where user_id = $1`, userID).
 		Scan(&nickname, &faceURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", ErrNotFound
@@ -139,11 +139,11 @@ func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	existing, err := scanDevice(tx.QueryRow(ctx,
-		`select `+deviceColumns+` from device where device_id = $1 for update`, d.DeviceID))
+		`select `+deviceColumns+` from im_device where device_id = $1 for update`, d.DeviceID))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		created, err := scanDevice(tx.QueryRow(ctx,
-			`insert into device(id, user_id, device_id, device_type, device_name, platform, os_version, app_version,
+			`insert into im_device(id, user_id, device_id, device_type, device_name, platform, os_version, app_version,
 			                     status, first_login_at, last_login_at, last_active_at, created_at, updated_at)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,'active',now(),now(),now(),now(),now())
 			 returning `+deviceColumns,
@@ -161,7 +161,7 @@ func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device
 	}
 	// 同设备重复登录：复用记录，刷新描述信息与登录时间；被撤销过的设备重新登录时恢复为 active。
 	updated, err := scanDevice(tx.QueryRow(ctx,
-		`update device
+		`update im_device
 		    set device_type = $2, device_name = $3, platform = $4, os_version = $5, app_version = $6,
 		        status = 'active', last_login_at = now(), last_active_at = now(), updated_at = now()
 		  where device_id = $1
@@ -175,13 +175,13 @@ func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device
 
 // TakeDevice 按 device_id 读设备。
 func (s *AuthStore) TakeDevice(ctx context.Context, deviceID string) (*model.Device, error) {
-	return scanDevice(s.db.conn(ctx).QueryRow(ctx, `select `+deviceColumns+` from device where device_id = $1`, deviceID))
+	return scanDevice(s.db.conn(ctx).QueryRow(ctx, `select `+deviceColumns+` from im_device where device_id = $1`, deviceID))
 }
 
 // ListDevices 列出用户全部设备（含已撤销，便于客户端展示“已退出”状态）。
 func (s *AuthStore) ListDevices(ctx context.Context, userID string) ([]*model.Device, error) {
 	rs, err := s.db.conn(ctx).Query(ctx,
-		`select `+deviceColumns+` from device where user_id = $1 order by last_login_at desc`, userID)
+		`select `+deviceColumns+` from im_device where user_id = $1 order by last_login_at desc`, userID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -206,7 +206,7 @@ func (s *AuthStore) RevokeDevice(ctx context.Context, userID, deviceID, reason s
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	d, err := scanDevice(tx.QueryRow(ctx,
-		`update device set status = 'revoked', updated_at = now()
+		`update im_device set status = 'revoked', updated_at = now()
 		  where device_id = $1 and user_id = $2
 		 returning `+deviceColumns, deviceID, userID))
 	if err != nil {
@@ -245,7 +245,7 @@ func (s *AuthStore) RevokeDevice(ctx context.Context, userID, deviceID, reason s
 
 // TouchDevice 更新最近活跃时间（节流可放在调用方）。
 func (s *AuthStore) TouchDevice(ctx context.Context, deviceID string) error {
-	_, err := s.db.conn(ctx).Exec(ctx, `update device set last_active_at = now() where device_id = $1`, deviceID)
+	_, err := s.db.conn(ctx).Exec(ctx, `update im_device set last_active_at = now() where device_id = $1`, deviceID)
 	return errs.Wrap(err)
 }
 

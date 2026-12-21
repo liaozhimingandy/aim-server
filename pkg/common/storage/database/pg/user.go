@@ -34,7 +34,7 @@ func (u *UserStore) Create(ctx context.Context, users []*model.User) error {
 			ct = time.Now()
 		}
 		batch.Queue(
-			`insert into app_user(user_id, nickname, face_url, ex, app_manager_level, global_recv_msg_opt, create_time, update_time)
+			`insert into im_user(user_id, nickname, face_url, ex, app_manager_level, global_recv_msg_opt, create_time, update_time)
 			 values($1,$2,$3,$4,$5,$6,$7,now())
 			 on conflict (user_id) do nothing`,
 			v.UserID, v.Nickname, v.FaceURL, v.Ex, v.AppMangerLevel, v.GlobalRecvMsgOpt, ct)
@@ -55,11 +55,11 @@ func (u *UserStore) UpdateByMap(ctx context.Context, userID string, args map[str
 		return err
 	}
 	vals = append(vals, userID)
-	_, err = u.db.conn(ctx).Exec(ctx, fmt.Sprintf("update app_user set %s, update_time=now() where user_id=$%d", strings.Join(sets, ", "), len(vals)), vals...)
+	_, err = u.db.conn(ctx).Exec(ctx, fmt.Sprintf("update im_user set %s, update_time=now() where user_id=$%d", strings.Join(sets, ", "), len(vals)), vals...)
 	return errs.Wrap(err)
 }
 
-const userSelectSQL = `select user_id, nickname, face_url, ex, app_manager_level, global_recv_msg_opt, create_time from app_user`
+const userSelectSQL = `select user_id, nickname, face_url, ex, app_manager_level, global_recv_msg_opt, create_time from im_user`
 
 func scanUsers(rs pgx.Rows) ([]*model.User, error) {
 	var out []*model.User
@@ -118,7 +118,7 @@ func (u *UserStore) TakeByNickname(ctx context.Context, nickname string) ([]*mod
 
 func (u *UserStore) Page(ctx context.Context, p pagination.Pagination) (int64, []*model.User, error) {
 	var total int64
-	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from app_user`).Scan(&total); err != nil {
+	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from im_user`).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	rs, err := u.db.conn(ctx).Query(ctx, userSelectSQL+` order by user_id limit $1 offset $2`,
@@ -133,7 +133,7 @@ func (u *UserStore) Page(ctx context.Context, p pagination.Pagination) (int64, [
 
 func (u *UserStore) PageFindUser(ctx context.Context, level1, level2 int64, p pagination.Pagination) (int64, []*model.User, error) {
 	var total int64
-	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from app_user where app_manager_level = any($1)`, []int64{level1, level2}).Scan(&total); err != nil {
+	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from im_user where app_manager_level = any($1)`, []int64{level1, level2}).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	rs, err := u.db.conn(ctx).Query(ctx, userSelectSQL+` where app_manager_level = any($1) order by user_id limit $2 offset $3`,
@@ -162,7 +162,7 @@ func (u *UserStore) PageFindUserWithKeyword(ctx context.Context, level1, level2 
 		where += " and (" + strings.Join(conds, " or ") + ")"
 	}
 	var total int64
-	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from app_user where `+where, args...).Scan(&total); err != nil {
+	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from im_user where `+where, args...).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	args = append(args, p.GetShowNumber(), (p.GetPageNumber()-1)*p.GetShowNumber())
@@ -177,7 +177,7 @@ func (u *UserStore) PageFindUserWithKeyword(ctx context.Context, level1, level2 
 
 func (u *UserStore) Exist(ctx context.Context, userID string) (bool, error) {
 	var exist bool
-	if err := u.db.conn(ctx).QueryRow(ctx, `select exists(select 1 from app_user where user_id=$1)`, userID).Scan(&exist); err != nil {
+	if err := u.db.conn(ctx).QueryRow(ctx, `select exists(select 1 from im_user where user_id=$1)`, userID).Scan(&exist); err != nil {
 		return false, errs.Wrap(err)
 	}
 	return exist, nil
@@ -185,10 +185,10 @@ func (u *UserStore) Exist(ctx context.Context, userID string) (bool, error) {
 
 func (u *UserStore) GetAllUserID(ctx context.Context, p pagination.Pagination) (int64, []string, error) {
 	var total int64
-	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from app_user`).Scan(&total); err != nil {
+	if err := u.db.conn(ctx).QueryRow(ctx, `select count(*) from im_user`).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
-	rs, err := u.db.conn(ctx).Query(ctx, `select user_id from app_user order by user_id limit $1 offset $2`,
+	rs, err := u.db.conn(ctx).Query(ctx, `select user_id from im_user order by user_id limit $1 offset $2`,
 		p.GetShowNumber(), (p.GetPageNumber()-1)*p.GetShowNumber())
 	if err != nil {
 		return 0, nil, errs.Wrap(err)
@@ -207,7 +207,7 @@ func (u *UserStore) GetAllUserID(ctx context.Context, p pagination.Pagination) (
 
 func (u *UserStore) GetUserGlobalRecvMsgOpt(ctx context.Context, userID string) (int, error) {
 	var opt int
-	err := u.db.conn(ctx).QueryRow(ctx, `select global_recv_msg_opt from app_user where user_id=$1`, userID).Scan(&opt)
+	err := u.db.conn(ctx).QueryRow(ctx, `select global_recv_msg_opt from im_user where user_id=$1`, userID).Scan(&opt)
 	if err == pgx.ErrNoRows {
 		return 0, errs.Wrap(database.ErrRecordNotFound)
 	}
@@ -218,16 +218,16 @@ func (u *UserStore) CountTotal(ctx context.Context, before *time.Time) (int64, e
 	var total int64
 	var err error
 	if before == nil {
-		err = u.db.conn(ctx).QueryRow(ctx, `select count(*) from app_user`).Scan(&total)
+		err = u.db.conn(ctx).QueryRow(ctx, `select count(*) from im_user`).Scan(&total)
 	} else {
-		err = u.db.conn(ctx).QueryRow(ctx, `select count(*) from app_user where create_time < $1`, *before).Scan(&total)
+		err = u.db.conn(ctx).QueryRow(ctx, `select count(*) from im_user where create_time < $1`, *before).Scan(&total)
 	}
 	return total, errs.Wrap(err)
 }
 
 func (u *UserStore) CountRangeEverydayTotal(ctx context.Context, start, end time.Time) (map[string]int64, error) {
 	rs, err := u.db.conn(ctx).Query(ctx,
-		`select to_char(date_trunc('day', create_time), 'YYYY-MM-DD') as d, count(*) from app_user
+		`select to_char(date_trunc('day', create_time), 'YYYY-MM-DD') as d, count(*) from im_user
 		 where create_time >= $1 and create_time < $2 group by d`, start, end)
 	if err != nil {
 		return nil, errs.Wrap(err)

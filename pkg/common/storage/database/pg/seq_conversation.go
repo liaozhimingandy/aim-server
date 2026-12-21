@@ -41,7 +41,7 @@ func (s *SeqConversation) Malloc(ctx context.Context, conversationID string, siz
 	}
 	var persisted int64
 	if err := tx.QueryRow(ctx,
-		`select coalesce(max(seq), 0) from message where conversation_id = $1`, conversationID).Scan(&persisted); err != nil {
+		`select coalesce(max(seq), 0) from im_message where conversation_id = $1`, conversationID).Scan(&persisted); err != nil {
 		return 0, fmt.Errorf("seq safety: read persisted max seq of %s failed: %w", conversationID, err)
 	}
 	var cur int64

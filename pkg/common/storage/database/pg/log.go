@@ -31,14 +31,14 @@ func (l *LogStore) Create(ctx context.Context, logs []*model.Log) error {
 			ct = time.Now()
 		}
 		batch.Queue(
-			`insert into log(log_id, platform, user_id, url, file_name, system_type, app_framework, version, ex, create_time)
+			`insert into im_log(log_id, platform, user_id, url, file_name, system_type, app_framework, version, ex, create_time)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict (log_id) do nothing`,
 			v.LogID, v.Platform, v.UserID, v.Url, v.FileName, v.SystemType, v.AppFramework, v.Version, v.Ex, ct)
 	}
 	return execBatch(ctx, l.db.conn(ctx), batch)
 }
 
-const logSelectSQL = `select log_id, platform, user_id, url, file_name, system_type, app_framework, version, ex, create_time from log`
+const logSelectSQL = `select log_id, platform, user_id, url, file_name, system_type, app_framework, version, ex, create_time from im_log`
 
 func scanLogs(rs pgx.Rows) ([]*model.Log, error) {
 	var out []*model.Log
@@ -60,7 +60,7 @@ func (l *LogStore) Search(ctx context.Context, keyword string, start, end time.T
 		where += fmt.Sprintf(" and (log_id ilike $%d or user_id ilike $%d or file_name ilike $%d)", len(args), len(args), len(args))
 	}
 	var total int64
-	if err := l.db.conn(ctx).QueryRow(ctx, `select count(*) from log where `+where, args...).Scan(&total); err != nil {
+	if err := l.db.conn(ctx).QueryRow(ctx, `select count(*) from im_log where `+where, args...).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	args = append(args, p.GetShowNumber(), (p.GetPageNumber()-1)*p.GetShowNumber())
@@ -79,10 +79,10 @@ func (l *LogStore) Delete(ctx context.Context, logIDs []string, userID string) e
 		return nil
 	}
 	if userID != "" {
-		_, err := l.db.conn(ctx).Exec(ctx, `delete from log where log_id = any($1) and user_id=$2`, logIDs, userID)
+		_, err := l.db.conn(ctx).Exec(ctx, `delete from im_log where log_id = any($1) and user_id=$2`, logIDs, userID)
 		return errs.Wrap(err)
 	}
-	_, err := l.db.conn(ctx).Exec(ctx, `delete from log where log_id = any($1)`, logIDs)
+	_, err := l.db.conn(ctx).Exec(ctx, `delete from im_log where log_id = any($1)`, logIDs)
 	return errs.Wrap(err)
 }
 

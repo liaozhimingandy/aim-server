@@ -103,7 +103,7 @@ func TestSeqConversationMallocAndMonotonic(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	truncate(t, db, "seq_conversation", "message")
+	truncate(t, db, "seq_conversation", "im_message")
 	s := pg.NewSeqConversation(db)
 	conv := "si_pg_test_a_b"
 
@@ -146,7 +146,7 @@ func TestSeqRefusesWhenBelowPersisted(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	truncate(t, db, "seq_conversation", "message")
+	truncate(t, db, "seq_conversation", "im_message")
 	s := pg.NewSeqConversation(db)
 	ms := pg.NewMessageStore(db)
 	conv := "si_pg_test_safety"
@@ -227,7 +227,7 @@ func TestMessageStoreRowModel(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	truncate(t, db, "message")
+	truncate(t, db, "im_message")
 	ms := pg.NewMessageStore(db)
 	conv := "si_pg_msg"
 	rows := []pg.MsgRow{
