@@ -55,7 +55,7 @@ func (s *Service) dispatchCallRecord(ctx context.Context, call *Call) {
 		return
 	}
 	if _, err := s.db.Pool.Exec(sendCtx, `
-		UPDATE rtc_calls
+		UPDATE rtc_call
 		   SET msg_status = $2, message_id = $3, message_time = $4, update_time = update_time
 		 WHERE call_id = $1 AND msg_status = $5`,
 		call.CallID, msgStatusCreated, messageID, msg.SendTime, msgStatusPending); err != nil {
@@ -75,7 +75,7 @@ func (s *Service) bumpCallRecordAttempts(ctx context.Context, callID string) {
 	}
 	// 计数只用于观测，失败不应影响重试，因此使用不受请求生命周期影响的上下文。
 	bg := mcontext.SetOperationID(context.Background(), "rtc-call-record-"+callID)
-	if _, err := s.db.Pool.Exec(bg, `UPDATE rtc_calls SET msg_attempts = msg_attempts + 1 WHERE call_id = $1`, callID); err != nil {
+	if _, err := s.db.Pool.Exec(bg, `UPDATE rtc_call SET msg_attempts = msg_attempts + 1 WHERE call_id = $1`, callID); err != nil {
 		log.ZWarn(ctx, "bump rtc call record attempts failed", err, "callID", callID)
 	}
 }
@@ -91,7 +91,7 @@ func (s *Service) sweepCallRecords(ctx context.Context) {
 
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT `+callColumns+`
-		  FROM rtc_calls
+		  FROM rtc_call
 		 WHERE msg_status = $1 AND state IN ($2,$3,$4,$5)
 		 ORDER BY end_time ASC
 		 LIMIT $6`,

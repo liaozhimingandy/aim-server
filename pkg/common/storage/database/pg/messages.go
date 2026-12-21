@@ -57,7 +57,7 @@ func (s *MessageStore) BatchInsert(ctx context.Context, rows []MsgRow) (inserted
 	defer func() { _ = tx.Rollback(ctx) }()
 	for _, r := range rows {
 		tag, err := tx.Exec(ctx,
-			`insert into messages(server_msg_id, conversation_id, seq, client_msg_id, sender_id, recv_id, group_id,
+			`insert into message(server_msg_id, conversation_id, seq, client_msg_id, sender_id, recv_id, group_id,
 			    session_type, msg_from, content_type, content, sender_platform_id, sender_nickname, sender_face_url,
 			    status, is_read, options, offline_push, at_user_id_list, attached_info, ex,
 			    send_time, create_time, update_time)
@@ -118,14 +118,14 @@ func (s *MessageStore) ListBySeqRange(ctx context.Context, conversationID string
 func (s *MessageStore) MaxSeq(ctx context.Context, conversationID string) (int64, error) {
 	var seq int64
 	err := s.db.conn(ctx).QueryRow(ctx,
-		`select coalesce(max(seq),0) from messages where conversation_id=$1`, conversationID).Scan(&seq)
+		`select coalesce(max(seq),0) from message where conversation_id=$1`, conversationID).Scan(&seq)
 	return seq, err
 }
 
 const msgSelectSQL = `select server_msg_id, conversation_id, seq, client_msg_id, sender_id, recv_id, group_id,
 	session_type, msg_from, content_type, content, sender_platform_id, sender_nickname, sender_face_url,
 	status, is_read, options, offline_push, at_user_id_list, attached_info, ex,
-	send_time, create_time, update_time from messages`
+	send_time, create_time, update_time from message`
 
 type msgScanner interface {
 	Scan(dest ...any) error

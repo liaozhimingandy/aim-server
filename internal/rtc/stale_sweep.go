@@ -51,7 +51,7 @@ func (s *Service) sweepStaleActiveCalls(ctx context.Context) {
 	now := time.Now().UnixMilli()
 	cutoff := now - staleMS
 	rows, err := s.db.Pool.Query(ctx, `
-		UPDATE rtc_calls
+		UPDATE rtc_call
 		   SET state = $1, end_reason = $2, end_time = $3, update_time = $3,
 		       msg_status = CASE WHEN msg_status = 0 THEN $4 ELSE msg_status END
 		 WHERE state IN ($5, $6, $7)
@@ -103,7 +103,7 @@ func (s *Service) sweepStaleActiveGroups(ctx context.Context) {
 	cutoff := now - staleMS
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT `+groupCallColumns+`
-		  FROM rtc_group_calls
+		  FROM rtc_group_call
 		 WHERE state = $1
 		   AND GREATEST(created_time, COALESCE(started_time, 0), COALESCE(update_time, 0)) < $2
 		 LIMIT 20`,

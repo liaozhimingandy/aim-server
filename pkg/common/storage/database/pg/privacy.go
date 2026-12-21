@@ -24,7 +24,7 @@ func NewPrivacy(db *DB) database.Privacy {
 func (p *PrivacyStore) GetPolicy(ctx context.Context, userID string, defaultPolicy int32) (int32, error) {
 	var policy int32
 	err := p.db.conn(ctx).QueryRow(ctx,
-		`select stranger_msg_policy from users where user_id=$1`, userID).Scan(&policy)
+		`select stranger_msg_policy from app_user where user_id=$1`, userID).Scan(&policy)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return defaultPolicy, nil
@@ -38,7 +38,7 @@ func (p *PrivacyStore) GetPolicy(ctx context.Context, userID string, defaultPoli
 // 用户不存在时返回 ErrRecordNotFound，避免像旧表那样凭空插入一条没有用户主体的记录。
 func (p *PrivacyStore) SetPolicy(ctx context.Context, userID string, policy int32) error {
 	tag, err := p.db.conn(ctx).Exec(ctx,
-		`update users set stranger_msg_policy=$2, update_time=now() where user_id=$1`, userID, policy)
+		`update app_user set stranger_msg_policy=$2, update_time=now() where user_id=$1`, userID, policy)
 	if err != nil {
 		return errs.Wrap(err)
 	}
@@ -49,7 +49,7 @@ func (p *PrivacyStore) SetPolicy(ctx context.Context, userID string, policy int3
 }
 
 const strangerRequestSelectSQL = `select from_user_id, to_user_id, status, msg_count, create_time, update_time
-	from stranger_msg_requests`
+	from stranger_msg_request`
 
 func scanStrangerRequests(rs pgx.Rows) ([]*model.StrangerMsgRequest, error) {
 	var out []*model.StrangerMsgRequest
@@ -103,7 +103,7 @@ func (p *PrivacyStore) ListRequests(ctx context.Context, userID string, statuses
 func (p *PrivacyStore) SetRequestStatus(ctx context.Context, fromUserID, toUserID string, status int32) error {
 	now := time.Now()
 	_, err := p.db.conn(ctx).Exec(ctx,
-		`insert into stranger_msg_requests(from_user_id, to_user_id, status, msg_count, create_time, update_time)
+		`insert into stranger_msg_request(from_user_id, to_user_id, status, msg_count, create_time, update_time)
 		 values($1,$2,$3,0,$4,$4)
 		 on conflict (from_user_id, to_user_id) do update set status=excluded.status, update_time=excluded.update_time`,
 		fromUserID, toUserID, status, now)
@@ -116,11 +116,11 @@ func (p *PrivacyStore) TryConsumeRequest(ctx context.Context, fromUserID, toUser
 		msgCount int32
 	)
 	err := p.db.conn(ctx).QueryRow(ctx,
-		`insert into stranger_msg_requests(from_user_id, to_user_id, status, msg_count, create_time, update_time)
+		`insert into stranger_msg_request(from_user_id, to_user_id, status, msg_count, create_time, update_time)
 		 values($1,$2,$3,1,now(),now())
 		 on conflict (from_user_id, to_user_id) do update
-		 set msg_count = stranger_msg_requests.msg_count + 1, update_time = now()
-		 where stranger_msg_requests.status = $3 and stranger_msg_requests.msg_count < $4
+		 set msg_count = stranger_msg_request.msg_count + 1, update_time = now()
+		 where stranger_msg_request.status = $3 and stranger_msg_request.msg_count < $4
 		 returning status, msg_count`,
 		fromUserID, toUserID, constant.StrangerMsgRequestPending, maxCount).Scan(&status, &msgCount)
 	if err == nil {

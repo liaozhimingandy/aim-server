@@ -50,14 +50,14 @@ func (s *Service) upsertAnomaly(ctx context.Context, key, kind, callID string, c
 		resolvedAt = now
 	}
 	if _, err := s.db.Pool.Exec(ctx, `
-		INSERT INTO rtc_reconcile_anomalies
+		INSERT INTO rtc_reconcile_anomaly
 			(anomaly_key, kind, call_id, call_kind, group_id, room_name, detail, status, occurrences,
 			 created_at, last_seen_at, resolved_at, update_time)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $9, $10, $9)
 		ON CONFLICT (anomaly_key) DO UPDATE
 		   SET detail = EXCLUDED.detail,
 		       status = EXCLUDED.status,
-		       occurrences = rtc_reconcile_anomalies.occurrences + 1,
+		       occurrences = rtc_reconcile_anomaly.occurrences + 1,
 		       last_seen_at = EXCLUDED.last_seen_at,
 		       resolved_at = CASE WHEN EXCLUDED.status = 1 THEN EXCLUDED.resolved_at ELSE 0 END,
 		       update_time = EXCLUDED.update_time`,
@@ -73,7 +73,7 @@ func (s *Service) resolveAnomaly(ctx context.Context, key string) {
 	}
 	now := time.Now().UnixMilli()
 	if _, err := s.db.Pool.Exec(ctx, `
-		UPDATE rtc_reconcile_anomalies
+		UPDATE rtc_reconcile_anomaly
 		   SET status = 1, resolved_at = $2, update_time = $2
 		 WHERE anomaly_key = $1 AND status = 0`, key, now); err != nil {
 		log.ZWarn(ctx, "resolve rtc reconcile anomaly failed", err, "anomalyKey", key)
@@ -191,7 +191,7 @@ type activeGroupRoom struct {
 // loadActiveSingleRooms / loadActiveGroupRooms 只读取 AIM 业务状态仍处于活跃态的通话。
 func (s *Service) loadActiveSingleRooms(ctx context.Context) ([]activeSingleRoom, error) {
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT call_id, room_name, state, create_time FROM rtc_calls
+		SELECT call_id, room_name, state, create_time FROM rtc_call
 		 WHERE state IN ($1, $2, $3) ORDER BY create_time ASC LIMIT 200`,
 		StateInitiating, StateRinging, StateConnected)
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *Service) loadActiveSingleRooms(ctx context.Context) ([]activeSingleRoom
 
 func (s *Service) loadActiveGroupRooms(ctx context.Context) ([]activeGroupRoom, error) {
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT call_id, room_name, group_id, created_time FROM rtc_group_calls
+		SELECT call_id, room_name, group_id, created_time FROM rtc_group_call
 		 WHERE state = $1 ORDER BY created_time ASC LIMIT 200`, GroupCallStateActive)
 	if err != nil {
 		return nil, err
@@ -240,7 +240,7 @@ func (s *Service) hasRoomEvidence(ctx context.Context, callID string, kind int16
 	var exists bool
 	err := s.db.Pool.QueryRow(ctx, `
 		SELECT EXISTS(
-			SELECT 1 FROM rtc_webhook_events
+			SELECT 1 FROM rtc_webhook_event
 			 WHERE call_id = $1 AND event_type = 'room_started' AND status = $2 AND outcome = 'room_registered'
 		)`, callID, webhookStatusDone).Scan(&exists)
 	if err == nil && exists {
@@ -249,7 +249,7 @@ func (s *Service) hasRoomEvidence(ctx context.Context, callID string, kind int16
 	if kind == callKindGroup {
 		var memberEv bool
 		if e := s.db.Pool.QueryRow(ctx, `
-			SELECT EXISTS(SELECT 1 FROM rtc_group_call_members
+			SELECT EXISTS(SELECT 1 FROM rtc_group_call_member
 			               WHERE call_id = $1 AND last_media_event_time > 0 AND COALESCE(last_media_event_id, '') <> '')`,
 			callID).Scan(&memberEv); e == nil && memberEv {
 			return true
@@ -459,7 +459,7 @@ func (s *Service) handleLeakedRoom(ctx context.Context, room string, kind int16,
 	}
 	if kind == callKindGroup {
 		if _, err := s.db.Pool.Exec(ctx, `
-			UPDATE rtc_group_calls SET room_cleaned = false WHERE call_id = $1 AND state = $2`,
+			UPDATE rtc_group_call SET room_cleaned = false WHERE call_id = $1 AND state = $2`,
 			callID, GroupCallStateEnded); err != nil {
 			log.ZWarn(ctx, "mark group room_cleaned false before leaked cleanup failed", err, "callID", callID, "roomName", room)
 		}
@@ -544,7 +544,7 @@ func (s *Service) reconcileGroupRoom(ctx context.Context, room, callID string) (
 			deadline := now + s.cfg.DisconnectGraceMS()
 			// 二次确认后仍不在 LiveKit：按媒体异常断开处理（进入宽限期占名额，不直接判永久离开）。
 			tag, uerr := s.db.Pool.Exec(ctx, `
-				UPDATE rtc_group_call_members
+				UPDATE rtc_group_call_member
 				   SET join_state = $4, disconnect_deadline = $5,
 				       last_media_event_time = GREATEST(last_media_event_time, $6), update_time = $6
 				 WHERE call_id = $1 AND user_id = $2 AND join_state = $7 AND participant_identity = $3`,
@@ -575,7 +575,7 @@ func (s *Service) reconcileGroupRoom(ctx context.Context, room, callID string) (
 					continue
 				}
 				tag, uerr := s.db.Pool.Exec(ctx, `
-					UPDATE rtc_group_call_members
+					UPDATE rtc_group_call_member
 					   SET join_state = $4, disconnect_deadline = 0,
 					       last_media_event_time = GREATEST(last_media_event_time, $5), update_time = $5
 					 WHERE call_id = $1 AND user_id = $2 AND join_state = $6 AND participant_identity = $3`,

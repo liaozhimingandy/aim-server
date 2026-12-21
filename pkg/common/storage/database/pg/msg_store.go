@@ -148,7 +148,7 @@ func (m *MsgStore) Create(ctx context.Context, doc *model.MsgDocModel) error {
 			opts := string(marshalJSON(md.Options))
 			push := string(marshalJSON(md.OfflinePush))
 			tag, err := m.db.conn(ctx).Exec(ctx,
-				`insert into messages(`+msgColumns+`)
+				`insert into message(`+msgColumns+`)
 				 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,null,'{}'::text[])
 				 on conflict (server_msg_id) do nothing`,
 				md.ServerMsgID, conversationID, seq, md.ClientMsgID, md.SendID, md.RecvID, md.GroupID,
@@ -168,7 +168,7 @@ func (m *MsgStore) Create(ctx context.Context, doc *model.MsgDocModel) error {
 			seq := seqOfIndex(chunk, int64(i))
 			rv := marshalJSON(info.Revoke)
 			if tag, err := m.db.conn(ctx).Exec(ctx,
-				`insert into messages(server_msg_id, conversation_id, seq, revoke) values($1,$2,$3,$4)
+				`insert into message(server_msg_id, conversation_id, seq, revoke) values($1,$2,$3,$4)
 				 on conflict (server_msg_id) do nothing`,
 				fmt.Sprintf("%s%s:%d", revokeIDPrefix, conversationID, seq), conversationID, seq, string(rv)); err != nil {
 				return errs.Wrap(err)
@@ -209,7 +209,7 @@ func (m *MsgStore) updateOne(ctx context.Context, conversationID string, seq int
 			ct = time.Now().UnixMilli()
 		}
 		tag, err := m.db.conn(ctx).Exec(ctx,
-			`update messages set client_msg_id=$3, sender_id=$4, recv_id=$5, group_id=$6, session_type=$7, msg_from=$8,
+			`update message set client_msg_id=$3, sender_id=$4, recv_id=$5, group_id=$6, session_type=$7, msg_from=$8,
 			 content_type=$9, content=$10, sender_platform_id=$11, sender_nickname=$12, sender_face_url=$13,
 			 status=$14, is_read=$15, options=$16::jsonb, offline_push=$17::jsonb, at_user_id_list=$18,
 			 attached_info=$19, ex=$20, send_time=$21, create_time=$22
@@ -227,7 +227,7 @@ func (m *MsgStore) updateOne(ctx context.Context, conversationID string, seq int
 		if !ok || rv == nil {
 			return nil, errs.ErrArgs.WrapMsg("invalid revoke value")
 		}
-		return m.db.conn(ctx).Exec(ctx, `update messages set revoke=$3::jsonb where conversation_id=$1 and seq=$2`,
+		return m.db.conn(ctx).Exec(ctx, `update message set revoke=$3::jsonb where conversation_id=$1 and seq=$2`,
 			conversationID, seq, string(marshalJSON(rv)))
 	default:
 		return nil, errs.ErrArgs.WrapMsg("unsupported update key", "key", key)
@@ -255,7 +255,7 @@ func (m *MsgStore) PushUnique(ctx context.Context, docID string, index int64, ke
 		return nil, errs.ErrArgs.WrapMsg("invalid del_list value")
 	}
 	tag, err := m.db.conn(ctx).Exec(ctx,
-		`update messages set del_list = (
+		`update message set del_list = (
 		    select array_agg(distinct x) from unnest(del_list || $3::text[]) as x
 		 ) where conversation_id=$1 and seq=$2`, conversationID, seq, tags)
 	if err != nil {
@@ -270,7 +270,7 @@ func (m *MsgStore) FindOneByDocID(ctx context.Context, docID string) (*model.Msg
 		return nil, err
 	}
 	lo, hi := chunk*msgChunk+1, chunk*msgChunk+msgChunk
-	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from messages where conversation_id=$1 and seq between $2 and $3 order by seq`,
+	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from message where conversation_id=$1 and seq between $2 and $3 order by seq`,
 		conversationID, lo, hi)
 	if err != nil {
 		return nil, errs.Wrap(err)
@@ -292,7 +292,7 @@ func (m *MsgStore) loadRange(ctx context.Context, conversationID string, seqs []
 	if len(seqs) == 0 {
 		return map[int64]*msgRow{}, nil
 	}
-	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from messages where conversation_id=$1 and seq = any($2)`, conversationID, seqs)
+	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from message where conversation_id=$1 and seq = any($2)`, conversationID, seqs)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -395,7 +395,7 @@ func (m *MsgStore) newestOrOldest(ctx context.Context, conversationID string, ne
 	if newest {
 		order = "desc"
 	}
-	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from messages
+	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from message
 		 where conversation_id=$1 and status < $2 and server_msg_id not like '`+revokeIDPrefix+`%'
 		 order by seq `+order+` limit 1`, conversationID, constant.MsgStatusHasDeleted)
 	if err != nil {
@@ -436,7 +436,7 @@ func (m *MsgStore) DeleteMsgsInOneDocByIndex(ctx context.Context, docID string, 
 	if len(seqs) == 0 {
 		return nil
 	}
-	_, err = m.db.conn(ctx).Exec(ctx, `update messages set content='', status=$3 where conversation_id=$1 and seq = any($2)`,
+	_, err = m.db.conn(ctx).Exec(ctx, `update message set content='', status=$3 where conversation_id=$1 and seq = any($2)`,
 		conversationID, seqs, constant.MsgStatusHasDeleted)
 	return errs.Wrap(err)
 }
@@ -453,7 +453,7 @@ func (m *MsgStore) MarkSingleChatMsgsAsRead(ctx context.Context, userID, docID s
 	if len(seqs) == 0 {
 		return nil
 	}
-	_, err = m.db.conn(ctx).Exec(ctx, `update messages set is_read=true where conversation_id=$1 and seq = any($2) and sender_id<>$3`,
+	_, err = m.db.conn(ctx).Exec(ctx, `update message set is_read=true where conversation_id=$1 and seq = any($2) and sender_id<>$3`,
 		conversationID, seqs, userID)
 	return errs.Wrap(err)
 }
@@ -490,7 +490,7 @@ func (m *MsgStore) SearchMessage(ctx context.Context, req *msg.SearchMessageReq)
 	}
 	cond := strings.Join(where, " and ")
 	var total int64
-	if err := m.db.conn(ctx).QueryRow(ctx, `select count(*) from messages where `+cond, args...).Scan(&total); err != nil {
+	if err := m.db.conn(ctx).QueryRow(ctx, `select count(*) from message where `+cond, args...).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	page, show := int32(1), int32(20)
@@ -504,7 +504,7 @@ func (m *MsgStore) SearchMessage(ctx context.Context, req *msg.SearchMessageReq)
 		show = 20
 	}
 	args = append(args, show, (page-1)*show)
-	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from messages where `+cond+
+	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from message where `+cond+
 		fmt.Sprintf(" order by send_time desc limit $%d offset $%d", len(args)-1, len(args)), args...)
 	if err != nil {
 		return 0, nil, errs.Wrap(err)
@@ -545,10 +545,10 @@ func (m *MsgStore) RangeUserSendCount(ctx context.Context, start, end time.Time,
 	args := []any{start.UnixMilli(), end.UnixMilli()}
 
 	var msgCount, userCount int64
-	if err := m.db.conn(ctx).QueryRow(ctx, `select count(*) from messages where `+filter, args...).Scan(&msgCount); err != nil {
+	if err := m.db.conn(ctx).QueryRow(ctx, `select count(*) from message where `+filter, args...).Scan(&msgCount); err != nil {
 		return 0, 0, nil, nil, errs.Wrap(err)
 	}
-	if err := m.db.conn(ctx).QueryRow(ctx, `select count(distinct sender_id) from messages where `+filter, args...).Scan(&userCount); err != nil {
+	if err := m.db.conn(ctx).QueryRow(ctx, `select count(distinct sender_id) from message where `+filter, args...).Scan(&userCount); err != nil {
 		return 0, 0, nil, nil, errs.Wrap(err)
 	}
 	dir := "desc"
@@ -562,7 +562,7 @@ func (m *MsgStore) RangeUserSendCount(ctx context.Context, start, end time.Time,
 		pageNumber = 1
 	}
 	args = append(args, showNumber, (pageNumber-1)*showNumber)
-	rs, err := m.db.conn(ctx).Query(ctx, `select sender_id, count(*) c from messages where `+filter+
+	rs, err := m.db.conn(ctx).Query(ctx, `select sender_id, count(*) c from message where `+filter+
 		fmt.Sprintf(" group by sender_id order by c %s limit $%d offset $%d", dir, len(args)-1, len(args)), args...)
 	if err != nil {
 		return 0, 0, nil, nil, errs.Wrap(err)
@@ -581,10 +581,10 @@ func (m *MsgStore) RangeGroupSendCount(ctx context.Context, start, end time.Time
 	args := []any{start.UnixMilli(), end.UnixMilli()}
 
 	var msgCount, groupCount int64
-	if err := m.db.conn(ctx).QueryRow(ctx, `select count(*) from messages where `+filter, args...).Scan(&msgCount); err != nil {
+	if err := m.db.conn(ctx).QueryRow(ctx, `select count(*) from message where `+filter, args...).Scan(&msgCount); err != nil {
 		return 0, 0, nil, nil, errs.Wrap(err)
 	}
-	if err := m.db.conn(ctx).QueryRow(ctx, `select count(distinct group_id) from messages where `+filter, args...).Scan(&groupCount); err != nil {
+	if err := m.db.conn(ctx).QueryRow(ctx, `select count(distinct group_id) from message where `+filter, args...).Scan(&groupCount); err != nil {
 		return 0, 0, nil, nil, errs.Wrap(err)
 	}
 	dir := "desc"
@@ -598,7 +598,7 @@ func (m *MsgStore) RangeGroupSendCount(ctx context.Context, start, end time.Time
 		pageNumber = 1
 	}
 	args = append(args, showNumber, (pageNumber-1)*showNumber)
-	rs, err := m.db.conn(ctx).Query(ctx, `select group_id, count(*) c from messages where `+filter+
+	rs, err := m.db.conn(ctx).Query(ctx, `select group_id, count(*) c from message where `+filter+
 		fmt.Sprintf(" group by group_id order by c %s limit $%d offset $%d", dir, len(args)-1, len(args)), args...)
 	if err != nil {
 		return 0, 0, nil, nil, errs.Wrap(err)
@@ -632,7 +632,7 @@ func scanUserCounts(rs pgx.Rows) ([]*model.UserCount, error) {
 func (m *MsgStore) dateCount(ctx context.Context, filter string, args []any) (map[string]int64, error) {
 	rs, err := m.db.conn(ctx).Query(ctx,
 		`select to_char(date_trunc('day', to_timestamp(send_time::double precision / 1000)), 'YYYY-MM-DD') d, count(*)
-		 from messages where `+filter+` group by d`, args...)
+		 from message where `+filter+` group by d`, args...)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -657,9 +657,9 @@ func (m *MsgStore) DeleteDoc(ctx context.Context, docID string) error {
 		return err
 	}
 	if chunk == 0 {
-		_, err = m.db.conn(ctx).Exec(ctx, `delete from messages where conversation_id=$1`, conversationID)
+		_, err = m.db.conn(ctx).Exec(ctx, `delete from message where conversation_id=$1`, conversationID)
 	} else {
-		_, err = m.db.conn(ctx).Exec(ctx, `delete from messages where conversation_id=$1 and seq between $2 and $3`,
+		_, err = m.db.conn(ctx).Exec(ctx, `delete from message where conversation_id=$1 and seq between $2 and $3`,
 			conversationID, chunk*msgChunk+1, chunk*msgChunk+msgChunk)
 	}
 	return errs.Wrap(err)
@@ -667,7 +667,7 @@ func (m *MsgStore) DeleteDoc(ctx context.Context, docID string) error {
 
 func (m *MsgStore) GetRandBeforeMsg(ctx context.Context, ts int64, limit int) ([]*model.MsgDocModel, error) {
 	rs, err := m.db.conn(ctx).Query(ctx,
-		`select distinct conversation_id from messages where send_time <= $1 limit $2`, ts, limit)
+		`select distinct conversation_id from message where send_time <= $1 limit $2`, ts, limit)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -686,7 +686,7 @@ func (m *MsgStore) GetRandBeforeMsg(ctx context.Context, ts int64, limit int) ([
 func (m *MsgStore) GetLastMessageSeqByTime(ctx context.Context, conversationID string, ts int64) (int64, error) {
 	var seq int64
 	err := m.db.conn(ctx).QueryRow(ctx,
-		`select coalesce(max(seq),0) from messages where conversation_id=$1 and send_time <= $2`, conversationID, ts).Scan(&seq)
+		`select coalesce(max(seq),0) from message where conversation_id=$1 and send_time <= $2`, conversationID, ts).Scan(&seq)
 	if err != nil {
 		return 0, errs.Wrap(err)
 	}

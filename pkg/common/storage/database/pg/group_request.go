@@ -21,7 +21,7 @@ func NewGroupRequest(db *DB) database.GroupRequest {
 }
 
 const groupRequestSelectSQL = `select user_id, group_id, handle_result, req_msg, handled_msg, handle_user_id,
- join_source, inviter_user_id, ex, req_time, handled_time from group_requests`
+ join_source, inviter_user_id, ex, req_time, handled_time from group_request`
 
 func scanGroupRequests(rs pgx.Rows) ([]*model.GroupRequest, error) {
 	var out []*model.GroupRequest
@@ -51,7 +51,7 @@ func (g *GroupRequestStore) Create(ctx context.Context, reqs []*model.GroupReque
 			htime = v.HandledTime
 		}
 		if _, err := g.db.conn(ctx).Exec(ctx,
-			`insert into group_requests(user_id, group_id, handle_result, req_msg, handled_msg, handle_user_id,
+			`insert into group_request(user_id, group_id, handle_result, req_msg, handled_msg, handle_user_id,
 			 join_source, inviter_user_id, ex, req_time, handled_time)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 			 on conflict (group_id, user_id) do update
@@ -67,13 +67,13 @@ func (g *GroupRequestStore) Create(ctx context.Context, reqs []*model.GroupReque
 }
 
 func (g *GroupRequestStore) Delete(ctx context.Context, groupID, userID string) error {
-	_, err := g.db.conn(ctx).Exec(ctx, `delete from group_requests where group_id=$1 and user_id=$2`, groupID, userID)
+	_, err := g.db.conn(ctx).Exec(ctx, `delete from group_request where group_id=$1 and user_id=$2`, groupID, userID)
 	return errs.Wrap(err)
 }
 
 func (g *GroupRequestStore) UpdateHandler(ctx context.Context, groupID, userID, handledMsg string, handleResult int32) error {
 	_, err := g.db.conn(ctx).Exec(ctx,
-		`update group_requests set handled_msg=$3, handle_result=$4, handled_time=$5 where group_id=$1 and user_id=$2`,
+		`update group_request set handled_msg=$3, handle_result=$4, handled_time=$5 where group_id=$1 and user_id=$2`,
 		groupID, userID, handledMsg, handleResult, time.Now())
 	return errs.Wrap(err)
 }
@@ -135,7 +135,7 @@ func (g *GroupRequestStore) PageGroup(ctx context.Context, groupIDs []string, ha
 
 func (g *GroupRequestStore) page(ctx context.Context, where string, args []any, p pagination.Pagination) (int64, []*model.GroupRequest, error) {
 	var total int64
-	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_requests where `+where, args...).Scan(&total); err != nil {
+	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_request where `+where, args...).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	args = append(args, p.GetShowNumber(), (p.GetPageNumber()-1)*p.GetShowNumber())
@@ -156,10 +156,10 @@ func (g *GroupRequestStore) GetUnhandledCount(ctx context.Context, groupIDs []st
 		return 0, nil
 	}
 	if ts == 0 {
-		err = g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_requests where group_id = any($1) and handle_result=0`, groupIDs).Scan(&total)
+		err = g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_request where group_id = any($1) and handle_result=0`, groupIDs).Scan(&total)
 	} else {
 		err = g.db.conn(ctx).QueryRow(ctx,
-			`select count(*) from group_requests where group_id = any($1) and handle_result=0 and req_time > $2`,
+			`select count(*) from group_request where group_id = any($1) and handle_result=0 and req_time > $2`,
 			groupIDs, time.UnixMilli(ts)).Scan(&total)
 	}
 	return total, errs.Wrap(err)

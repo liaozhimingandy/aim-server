@@ -20,7 +20,7 @@ func NewFriendRequest(db *DB) database.FriendRequest {
 	return &FriendRequestStore{db: db}
 }
 
-const friendRequestSelectSQL = `select from_user_id, to_user_id, handle_result, req_msg, handler_user_id, handle_msg, ex, create_time, handle_time from friend_requests`
+const friendRequestSelectSQL = `select from_user_id, to_user_id, handle_result, req_msg, handler_user_id, handle_msg, ex, create_time, handle_time from friend_request`
 
 func scanFriendRequests(rs pgx.Rows) ([]*model.FriendRequest, error) {
 	var out []*model.FriendRequest
@@ -49,7 +49,7 @@ func (f *FriendRequestStore) Create(ctx context.Context, reqs []*model.FriendReq
 			ht = v.HandleTime
 		}
 		if _, err := f.db.conn(ctx).Exec(ctx,
-			`insert into friend_requests(from_user_id, to_user_id, handle_result, req_msg, handler_user_id, handle_msg, ex, create_time, handle_time)
+			`insert into friend_request(from_user_id, to_user_id, handle_result, req_msg, handler_user_id, handle_msg, ex, create_time, handle_time)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9)
 			 on conflict (from_user_id, to_user_id) do update
 			   set handle_result=excluded.handle_result, req_msg=excluded.req_msg, handler_user_id=excluded.handler_user_id,
@@ -62,7 +62,7 @@ func (f *FriendRequestStore) Create(ctx context.Context, reqs []*model.FriendReq
 }
 
 func (f *FriendRequestStore) Delete(ctx context.Context, fromUserID, toUserID string) error {
-	_, err := f.db.conn(ctx).Exec(ctx, `delete from friend_requests where from_user_id=$1 and to_user_id=$2`, fromUserID, toUserID)
+	_, err := f.db.conn(ctx).Exec(ctx, `delete from friend_request where from_user_id=$1 and to_user_id=$2`, fromUserID, toUserID)
 	return errs.Wrap(err)
 }
 
@@ -82,7 +82,7 @@ func (f *FriendRequestStore) UpdateByMap(ctx context.Context, formUserID, toUser
 		return err
 	}
 	vals = append(vals, formUserID, toUserID)
-	_, err = f.db.conn(ctx).Exec(ctx, fmt.Sprintf("update friend_requests set %s where from_user_id=$%d and to_user_id=$%d",
+	_, err = f.db.conn(ctx).Exec(ctx, fmt.Sprintf("update friend_request set %s where from_user_id=$%d and to_user_id=$%d",
 		joinSets(sets), len(vals)-1, len(vals)), vals...)
 	return errs.Wrap(err)
 }
@@ -141,7 +141,7 @@ func (f *FriendRequestStore) page(ctx context.Context, column, userID string, ha
 		where += fmt.Sprintf(" and handle_result = any($%d)", len(args))
 	}
 	var total int64
-	if err := f.db.conn(ctx).QueryRow(ctx, `select count(*) from friend_requests where `+where, args...).Scan(&total); err != nil {
+	if err := f.db.conn(ctx).QueryRow(ctx, `select count(*) from friend_request where `+where, args...).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	args = append(args, p.GetShowNumber(), (p.GetPageNumber()-1)*p.GetShowNumber())
@@ -177,10 +177,10 @@ func (f *FriendRequestStore) GetUnhandledCount(ctx context.Context, userID strin
 	var total int64
 	var err error
 	if ts == 0 {
-		err = f.db.conn(ctx).QueryRow(ctx, `select count(*) from friend_requests where to_user_id=$1 and handle_result=0`, userID).Scan(&total)
+		err = f.db.conn(ctx).QueryRow(ctx, `select count(*) from friend_request where to_user_id=$1 and handle_result=0`, userID).Scan(&total)
 	} else {
 		err = f.db.conn(ctx).QueryRow(ctx,
-			`select count(*) from friend_requests where to_user_id=$1 and handle_result=0 and create_time > $2`,
+			`select count(*) from friend_request where to_user_id=$1 and handle_result=0 and create_time > $2`,
 			userID, time.UnixMilli(ts)).Scan(&total)
 	}
 	return total, errs.Wrap(err)

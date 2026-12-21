@@ -262,7 +262,7 @@ func (s *Service) HandleLiveKitWebhook(ctx context.Context, authHeader string, b
 
 	var rowID int64
 	err = s.db.Pool.QueryRow(ctx, `
-		INSERT INTO rtc_webhook_events
+		INSERT INTO rtc_webhook_event
 			(event_id, fingerprint, event_type, event_time, room_name, call_id, call_kind, participant_id,
 			 payload, status, next_retry_at, received_at, update_time)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
@@ -285,7 +285,7 @@ func (s *Service) HandleLiveKitWebhook(ctx context.Context, authHeader string, b
 	outcome, procErr := s.applyWebhookEvent(ctx, ev, eventID, evTime)
 	if procErr == nil {
 		if _, uerr := s.db.Pool.Exec(ctx, `
-			UPDATE rtc_webhook_events SET status = $2, outcome = $3, processed_at = $4, update_time = $4
+			UPDATE rtc_webhook_event SET status = $2, outcome = $3, processed_at = $4, update_time = $4
 			 WHERE id = $1`, rowID, webhookStatusDone, outcome, now); uerr != nil {
 			log.ZWarn(ctx, "rtc livekit webhook mark processed failed", uerr,
 				"webhookEventID", eventID, "eventType", eventType, "callID", callID, "outcome", outcome)
@@ -313,7 +313,7 @@ func (s *Service) markWebhookFailure(ctx context.Context, rowID int64, eventID, 
 	prommetrics.RTCWebhookFailedInc()
 	if attempts >= maxAttempts {
 		if _, err := s.db.Pool.Exec(ctx, `
-			UPDATE rtc_webhook_events
+			UPDATE rtc_webhook_event
 			   SET status = $2, outcome = 'dead_letter', attempts = $3, last_error = $4, update_time = $5
 			 WHERE id = $1`, rowID, webhookStatusDead, attempts, errText, now); err != nil {
 			log.ZWarn(ctx, "mark webhook dead failed", err, "webhookEventID", eventID)
@@ -328,7 +328,7 @@ func (s *Service) markWebhookFailure(ctx context.Context, rowID int64, eventID, 
 	}
 	nextRetry := now + cleanupBackoffMS(attempts, s.cfg.Webhook.EffectiveRetryBackoffSeconds())
 	if _, err := s.db.Pool.Exec(ctx, `
-		UPDATE rtc_webhook_events
+		UPDATE rtc_webhook_event
 		   SET status = $2, attempts = $3, last_error = $4, next_retry_at = $5, update_time = $6
 		 WHERE id = $1 AND status <> $7`, rowID, webhookStatusFailed, attempts, errText, nextRetry, now, webhookStatusDone); err != nil {
 		log.ZWarn(ctx, "mark webhook retry pending failed", err, "webhookEventID", eventID)
@@ -347,10 +347,10 @@ func (s *Service) sweepWebhookEvents(ctx context.Context) {
 	now := time.Now().UnixMilli()
 	const leaseMS = int64(30_000)
 	rows, err := s.db.Pool.Query(ctx, `
-		UPDATE rtc_webhook_events
+		UPDATE rtc_webhook_event
 		   SET attempts = attempts + 1, next_retry_at = $1 + $2, update_time = $1
 		 WHERE id IN (
-			SELECT id FROM rtc_webhook_events
+			SELECT id FROM rtc_webhook_event
 			 WHERE status IN ($3, $4) AND next_retry_at <= $1
 			 ORDER BY id ASC
 			 LIMIT 10
@@ -405,7 +405,7 @@ func (s *Service) sweepWebhookEvents(ctx context.Context) {
 		}
 		doneAt := time.Now().UnixMilli()
 		if _, uerr := s.db.Pool.Exec(ctx, `
-			UPDATE rtc_webhook_events
+			UPDATE rtc_webhook_event
 			   SET status = $2, outcome = $3, processed_at = $4, update_time = $4
 			 WHERE id = $1`, p.id, webhookStatusDone, outcome, doneAt); uerr != nil {
 			log.ZWarn(ctx, "mark retried webhook processed failed", uerr, "webhookEventID", p.eventID)
@@ -580,7 +580,7 @@ func (s *Service) finalizeGroupCallFromMedia(ctx context.Context, call *GroupCal
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	res, err := tx.Exec(ctx, `UPDATE rtc_group_calls
+	res, err := tx.Exec(ctx, `UPDATE rtc_group_call
 		SET state = $1, end_time = $2, end_reason = $3, update_time = $2,
 		    msg_status = CASE WHEN msg_status = 0 THEN $4 ELSE msg_status END
 		WHERE call_id = $5 AND state = $6`,
@@ -591,13 +591,13 @@ func (s *Service) finalizeGroupCallFromMedia(ctx context.Context, call *GroupCal
 	if res.RowsAffected() == 0 {
 		return false, nil // 已被业务动作或其它事件终结
 	}
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = $3, disconnect_deadline = 0, update_time = $2
 		WHERE call_id = $4 AND join_state IN ($5, $6)`,
 		GroupMemberLeft, now, reason, call.CallID, GroupMemberJoined, GroupMemberDisconnected); err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = $3, disconnect_deadline = 0, update_time = $2
 		WHERE call_id = $4 AND join_state IN ($5, $6, $7)`,
 		GroupMemberTimeout, now, reason, call.CallID, GroupMemberInvited, GroupMemberRinging, GroupMemberAccepted); err != nil {
@@ -624,7 +624,7 @@ func (s *Service) finalizeGroupCallFromMedia(ctx context.Context, call *GroupCal
 func (s *Service) finalizeSingleCallFromMedia(ctx context.Context, call *Call, reason string) (*Call, error) {
 	now := time.Now().UnixMilli()
 	updated, err := scanCall(s.db.Pool.QueryRow(ctx, `
-		UPDATE rtc_calls
+		UPDATE rtc_call
 		   SET state = $1, end_reason = $2, end_time = $3, update_time = $3,
 		       msg_status = CASE WHEN msg_status = 0 THEN $4 ELSE msg_status END
 		 WHERE call_id = $5 AND state IN ($6, $7, $8)
@@ -685,7 +685,7 @@ func (s *Service) handleParticipantJoined(ctx context.Context, ev *livekitWebhoo
 		now := time.Now().UnixMilli()
 		if m.JoinState == GroupMemberJoined {
 			if _, err := s.db.Pool.Exec(ctx, `
-				UPDATE rtc_group_call_members
+				UPDATE rtc_group_call_member
 				   SET last_media_event_time = GREATEST(last_media_event_time, $4),
 				       last_media_event_id = CASE WHEN last_media_event_time <= $4 THEN $5 ELSE last_media_event_id END,
 				       update_time = $6
@@ -701,7 +701,7 @@ func (s *Service) handleParticipantJoined(ctx context.Context, ev *livekitWebhoo
 			return "stale_grace_expired", nil
 		}
 		tag, err := s.db.Pool.Exec(ctx, `
-			UPDATE rtc_group_call_members
+			UPDATE rtc_group_call_member
 			   SET join_state = $4, disconnect_deadline = 0,
 			       last_media_event_time = GREATEST(last_media_event_time, $5),
 			       last_media_event_id = $6, update_time = $7
@@ -785,7 +785,7 @@ func (s *Service) handleParticipantLeft(ctx context.Context, ev *livekitWebhookE
 		now := time.Now().UnixMilli()
 		if m.JoinState == GroupMemberDisconnected {
 			_, _ = s.db.Pool.Exec(ctx, `
-				UPDATE rtc_group_call_members
+				UPDATE rtc_group_call_member
 				   SET last_media_event_time = GREATEST(last_media_event_time, $4),
 				       last_media_event_id = CASE WHEN last_media_event_time <= $4 THEN $5 ELSE last_media_event_id END,
 				       update_time = $6
@@ -795,7 +795,7 @@ func (s *Service) handleParticipantLeft(ctx context.Context, ev *livekitWebhookE
 		}
 		deadline := now + s.cfg.DisconnectGraceMS()
 		tag, err := s.db.Pool.Exec(ctx, `
-			UPDATE rtc_group_call_members
+			UPDATE rtc_group_call_member
 			   SET join_state = $4, disconnect_deadline = $5,
 			       last_media_event_time = GREATEST(last_media_event_time, $6),
 			       last_media_event_id = $7, update_time = $8

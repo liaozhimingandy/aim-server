@@ -143,7 +143,7 @@ func (s *Service) dispatchGroupCallRecord(ctx context.Context, call *GroupCall) 
 		return
 	}
 	if _, err := s.db.Pool.Exec(sendCtx, `
-		UPDATE rtc_group_calls
+		UPDATE rtc_group_call
 		   SET msg_status = $2, message_id = $3, message_time = $4
 		 WHERE call_id = $1 AND msg_status = $5`,
 		call.CallID, msgStatusCreated, messageID, msg.SendTime, msgStatusPending); err != nil {
@@ -160,7 +160,7 @@ func (s *Service) bumpGroupCallRecordAttempts(callID string) {
 		return
 	}
 	bg := mcontext.SetOperationID(context.Background(), "rtc-group-call-record-"+callID)
-	if _, err := s.db.Pool.Exec(bg, `UPDATE rtc_group_calls SET msg_attempts = msg_attempts + 1 WHERE call_id = $1`, callID); err != nil {
+	if _, err := s.db.Pool.Exec(bg, `UPDATE rtc_group_call SET msg_attempts = msg_attempts + 1 WHERE call_id = $1`, callID); err != nil {
 		log.ZWarn(bg, "bump group call record attempts failed", err, "callID", callID)
 	}
 }
@@ -175,7 +175,7 @@ func (s *Service) sweepGroupCallRecords(ctx context.Context) {
 
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT `+groupCallColumns+`
-		  FROM rtc_group_calls
+		  FROM rtc_group_call
 		 WHERE msg_status = $1 AND state = $2
 		 ORDER BY end_time ASC LIMIT $3`,
 		msgStatusPending, GroupCallStateEnded, callRecordSweepLimit)

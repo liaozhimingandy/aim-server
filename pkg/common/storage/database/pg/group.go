@@ -22,7 +22,7 @@ func NewGroup(db *DB) database.Group {
 
 const groupSelectSQL = `select group_id, group_name, notification, introduction, face_url, ex, status, creator_user_id,
  group_type, need_verification, look_member_info, apply_member_friend, notification_user_id, notification_update_time, create_time
- from groups`
+ from app_group`
 
 func scanGroups(rs pgx.Rows) ([]*model.Group, error) {
 	var out []*model.Group
@@ -57,7 +57,7 @@ func (g *GroupStore) Create(ctx context.Context, groups []*model.Group) error {
 			notifTime = v.NotificationUpdateTime
 		}
 		batch.Queue(
-			`insert into groups(group_id, group_name, notification, introduction, face_url, ex, status, creator_user_id,
+			`insert into app_group(group_id, group_name, notification, introduction, face_url, ex, status, creator_user_id,
 			 group_type, need_verification, look_member_info, apply_member_friend, notification_user_id, notification_update_time, create_time)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) on conflict (group_id) do nothing`,
 			v.GroupID, v.GroupName, v.Notification, v.Introduction, v.FaceURL, v.Ex, v.Status, v.CreatorUserID,
@@ -81,12 +81,12 @@ func (g *GroupStore) UpdateMap(ctx context.Context, groupID string, args map[str
 		return err
 	}
 	vals = append(vals, groupID)
-	_, err = g.db.conn(ctx).Exec(ctx, fmt.Sprintf("update groups set %s where group_id=$%d", joinSets(sets), len(vals)), vals...)
+	_, err = g.db.conn(ctx).Exec(ctx, fmt.Sprintf("update app_group set %s where group_id=$%d", joinSets(sets), len(vals)), vals...)
 	return errs.Wrap(err)
 }
 
 func (g *GroupStore) UpdateStatus(ctx context.Context, groupID string, status int32) error {
-	_, err := g.db.conn(ctx).Exec(ctx, `update groups set status=$2 where group_id=$1`, groupID, status)
+	_, err := g.db.conn(ctx).Exec(ctx, `update app_group set status=$2 where group_id=$1`, groupID, status)
 	return errs.Wrap(err)
 }
 
@@ -125,7 +125,7 @@ func (g *GroupStore) Take(ctx context.Context, groupID string) (*model.Group, er
 
 func (g *GroupStore) Search(ctx context.Context, keyword string, p pagination.Pagination) (int64, []*model.Group, error) {
 	var total int64
-	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from groups where group_id ilike $1`, "%"+keyword+"%").Scan(&total); err != nil {
+	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from app_group where group_id ilike $1`, "%"+keyword+"%").Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	groups, err := g.findPage(ctx, `group_id ilike $1`, []any{"%" + keyword + "%"}, p)
@@ -147,16 +147,16 @@ func (g *GroupStore) CountTotal(ctx context.Context, before *time.Time) (int64, 
 	var total int64
 	var err error
 	if before == nil {
-		err = g.db.conn(ctx).QueryRow(ctx, `select count(*) from groups`).Scan(&total)
+		err = g.db.conn(ctx).QueryRow(ctx, `select count(*) from app_group`).Scan(&total)
 	} else {
-		err = g.db.conn(ctx).QueryRow(ctx, `select count(*) from groups where create_time < $1`, *before).Scan(&total)
+		err = g.db.conn(ctx).QueryRow(ctx, `select count(*) from app_group where create_time < $1`, *before).Scan(&total)
 	}
 	return total, errs.Wrap(err)
 }
 
 func (g *GroupStore) CountRangeEverydayTotal(ctx context.Context, start, end time.Time) (map[string]int64, error) {
 	rs, err := g.db.conn(ctx).Query(ctx,
-		`select to_char(date_trunc('day', create_time), 'YYYY-MM-DD'), count(*) from groups
+		`select to_char(date_trunc('day', create_time), 'YYYY-MM-DD'), count(*) from app_group
 		 where create_time >= $1 and create_time < $2 group by 1`, start, end)
 	if err != nil {
 		return nil, errs.Wrap(err)
@@ -180,7 +180,7 @@ func (g *GroupStore) FindJoinSortGroupID(ctx context.Context, groupIDs []string)
 	if len(groupIDs) == 0 {
 		return nil, nil
 	}
-	rs, err := g.db.conn(ctx).Query(ctx, `select group_id from groups where group_id = any($1) order by create_time asc`, groupIDs)
+	rs, err := g.db.conn(ctx).Query(ctx, `select group_id from app_group where group_id = any($1) order by create_time asc`, groupIDs)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -193,7 +193,7 @@ func (g *GroupStore) SearchJoin(ctx context.Context, groupIDs []string, keyword 
 		return 0, nil, nil
 	}
 	var total int64
-	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from groups where group_id = any($1) and group_id ilike $2`,
+	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from app_group where group_id = any($1) and group_id ilike $2`,
 		groupIDs, "%"+keyword+"%").Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}

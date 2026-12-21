@@ -97,12 +97,14 @@ psql "$PGDSN"
 
 | 表 | 作用 | 增长特征 |
 | --- | --- | --- |
-| `messages` | 消息主体，按 `(conversation_id, seq)` 唯一 | 线性增长，最大表 |
+| `message` | 消息主体，按 `(conversation_id, seq)` 唯一 | 线性增长，最大表 |
 | `msg_idempotency` | ClientMsgID 幂等记录 | 与消息同量级，可定期归档 |
-| `conversations` | 会话元数据与已读 Seq | 用户×会话数 |
-| `seq_conversations` / `seq_users` | 全局 Seq 分配 | 行数少，更新频繁 |
-| `version_logs` | 增量同步版本日志 | 与好友/群变更量相关 |
-| `objects` / `logs` | 对象元数据、客户端日志 | 中低速增长 |
+| `conversation` | 会话元数据与已读 Seq | 用户×会话数 |
+| `seq_conversation` / `seq_user` | 全局 Seq 分配 | 行数少，更新频繁 |
+| `version_log` | 增量同步版本日志 | 与好友/群变更量相关 |
+| `object` / `log` | 对象元数据、客户端日志 | 中低速增长 |
+
+表名统一使用单数（`0013` 迁移由复数改为单数）。`users`、`groups` 因为 PostgreSQL 保留字不能直接做表名，分别叫 `app_user`、`app_group`；`schema_migrations` 是迁移框架自用表，保持原样。
 
 `0004` 迁移后已不存在 `message_deletions`、`version_states`、`subscribe_users`，若发现这些表说明迁移未执行。
 
@@ -118,7 +120,7 @@ select indexrelname, idx_scan from pg_stat_user_indexes
 where idx_scan = 0 and schemaname='public' order by relname;
 ```
 
-已知约束：`messages` 仅有 `messages_pkey`、唯一约束 `messages_conv_seq_uq`、`messages_client_idx`、`messages_sender_idx` 四个索引（重复的 `messages_conv_seq_idx` 已由 `0004` 删除）。新增索引前先确认查询模式，避免写放大。
+已知约束：`message` 仅有 `messages_pkey`、唯一约束 `messages_conv_seq_uq`、`messages_client_idx`、`messages_sender_idx` 四个索引（索引名沿用建表时的命名，重复的 `messages_conv_seq_idx` 已由 `0004` 删除）。新增索引前先确认查询模式，避免写放大。
 
 ### 5.4 膨胀与维护
 
@@ -127,7 +129,7 @@ select relname, n_dead_tup, last_autovacuum from pg_stat_user_tables
 order by n_dead_tup desc limit 10;
 ```
 
-`messages` 高频更新 `is_read`、`update_time`，若 `n_dead_tup` 持续偏高，对单表执行 `VACUUM (ANALYZE) messages;`；不要在大表上随意 `VACUUM FULL`（会持有排他锁）。
+`message` 高频更新 `is_read`、`update_time`，若 `n_dead_tup` 持续偏高，对单表执行 `VACUUM (ANALYZE) message;`；不要在大表上随意 `VACUUM FULL`（会持有排他锁）。
 
 ### 5.5 备份与恢复
 
@@ -209,22 +211,22 @@ pg_restore -d "$PGDSN" --clean --if-exists /backup/aim_2026-01-01_0300.dump
 
 ```sql
 -- 消息唯一性：行数必须等于 distinct server_msg_id
-select count(*) as rows, count(distinct server_msg_id) as uniq from messages;
+select count(*) as rows, count(distinct server_msg_id) as uniq from message;
 
 -- 幂等终态：不应存在长期 PENDING
 select status, count(*) from msg_idempotency group by status;
 
 -- Seq 连续性（按会话抽查，允许空洞仅出现在撤回/删除场景）
 select conversation_id, count(*) as cnt, min(seq), max(seq)
-from messages group by conversation_id order by cnt desc limit 20;
+from message group by conversation_id order by cnt desc limit 20;
 
 -- 群成员与群存在性
-select count(*) from group_members gm left join groups g on gm.group_id=g.group_id where g.group_id is null;
+select count(*) from group_member gm left join app_group g on gm.group_id=g.group_id where g.group_id is null;
 ```
 
 ## 12. 容量与扩容
 
-- 纵向：先加 PG 连接与内存，再考虑分区（`messages` 可按 `conversation_id` 哈希分区，需停机评估）。
+- 纵向：先加 PG 连接与内存，再考虑分区（`message` 可按 `conversation_id` 哈希分区，需停机评估）。
 - 横向：RPC 无状态，可加实例并在 `discovery.yml` 增地址；网关多实例由 `longConnSvr.ports` 与 `-i` 索引决定；转储与推送按 Kafka 分区扩容，分区数变更需要重建 topic。
 - Redis 单实例是当前瓶颈点，扩容前先评估键空间能否按用户哈希拆分。
 

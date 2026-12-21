@@ -27,7 +27,7 @@ func (s *Service) sweepGroupCalls(ctx context.Context, timeoutMS int64) {
 // expireDisconnectedGroupMembers 处理宽限期到期的异常断线成员：释放名额并通知。
 func (s *Service) expireDisconnectedGroupMembers(ctx context.Context, now int64) {
 	rows, err := s.db.Pool.Query(ctx, `
-		UPDATE rtc_group_call_members
+		UPDATE rtc_group_call_member
 		   SET join_state = $1, left_at = $2, end_reason = 'disconnect_timeout',
 		       disconnect_deadline = 0, update_time = $2
 		 WHERE join_state = $3 AND disconnect_deadline > 0 AND disconnect_deadline < $2
@@ -68,7 +68,7 @@ func (s *Service) expireDisconnectedGroupMembers(ctx context.Context, now int64)
 // 注意：timeout 只结束「邀请」生命周期，不占名额；该群成员之后仍可按活跃通话重新 join。
 func (s *Service) expireGroupInvites(ctx context.Context, now, timeoutMS int64) {
 	rows, err := s.db.Pool.Query(ctx, `
-		UPDATE rtc_group_call_members
+		UPDATE rtc_group_call_member
 		   SET join_state = $1, left_at = $2, end_reason = 'invite_timeout', update_time = $2
 		 WHERE join_state IN ($3, $4, $5) AND update_time < $6
 		 RETURNING call_id, user_id`,
@@ -104,7 +104,7 @@ func (s *Service) expireGroupInvites(ctx context.Context, now, timeoutMS int64) 
 //   - 群解散 → 结束整场群通话（end_reason=group_dismissed，消息标记永久失败，因群会话不再接收消息）；
 //   - 成员被移出群/主动退群 → 从群通话移除（participant_removed），踢出 LiveKit 房间并释放名额。
 func (s *Service) reconcileGroupCallsWithGroup(ctx context.Context, now int64) {
-	rows, err := s.db.Pool.Query(ctx, `SELECT call_id, group_id FROM rtc_group_calls WHERE state = $1 LIMIT 100`, GroupCallStateActive)
+	rows, err := s.db.Pool.Query(ctx, `SELECT call_id, group_id FROM rtc_group_call WHERE state = $1 LIMIT 100`, GroupCallStateActive)
 	if err != nil {
 		return
 	}
@@ -148,7 +148,7 @@ func (s *Service) reconcileGroupCallsWithGroup(ctx context.Context, now int64) {
 			}
 			if m.JoinState.OccupiesSlot() {
 				if _, err := s.db.Pool.Exec(ctx, `
-					UPDATE rtc_group_call_members
+					UPDATE rtc_group_call_member
 					   SET join_state = $1, left_at = $2, end_reason = 'kicked_from_group',
 					       disconnect_deadline = 0, update_time = $2
 					 WHERE call_id = $3 AND user_id = $4 AND join_state IN ($5, $6)`,
@@ -169,7 +169,7 @@ func (s *Service) reconcileGroupCallsWithGroup(ctx context.Context, now int64) {
 			} else {
 				// 仅被邀请/已接受但未加入：直接结束邀请
 				_, _ = s.db.Pool.Exec(ctx, `
-					UPDATE rtc_group_call_members
+					UPDATE rtc_group_call_member
 					   SET join_state = $1, left_at = $2, end_reason = 'kicked_from_group', update_time = $2
 					 WHERE call_id = $3 AND user_id = $4 AND join_state IN ($5, $6, $7)`,
 					GroupMemberRemoved, now, ac.callID, m.UserID, GroupMemberInvited, GroupMemberRinging, GroupMemberAccepted)
@@ -191,10 +191,10 @@ func (s *Service) reconcileGroupCallsWithGroup(ctx context.Context, now int64) {
 func (s *Service) sweepStaleGroupCalls(ctx context.Context, now, timeoutMS int64) {
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT `+groupCallColumns+`
-		  FROM rtc_group_calls c
+		  FROM rtc_group_call c
 		 WHERE c.state = $1 AND c.started_time = 0 AND c.created_time < $2
 		   AND NOT EXISTS (
-		     SELECT 1 FROM rtc_group_call_members m
+		     SELECT 1 FROM rtc_group_call_member m
 		      WHERE m.call_id = c.call_id AND m.join_state IN ($3,$4,$5))
 		 LIMIT 20`,
 		GroupCallStateActive, now-timeoutMS, GroupMemberInvited, GroupMemberRinging, GroupMemberAccepted)
@@ -230,7 +230,7 @@ func (s *Service) endGroupCallSystem(ctx context.Context, call *GroupCall, reaso
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	res, err := tx.Exec(ctx, `UPDATE rtc_group_calls
+	res, err := tx.Exec(ctx, `UPDATE rtc_group_call
 		SET state = $1, end_time = $2, end_reason = $3, update_time = $2,
 		    msg_status = CASE WHEN msg_status = 0 THEN $4 ELSE msg_status END
 		WHERE call_id = $5 AND state = $6`,
@@ -238,13 +238,13 @@ func (s *Service) endGroupCallSystem(ctx context.Context, call *GroupCall, reaso
 	if err != nil || res.RowsAffected() == 0 {
 		return
 	}
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = 'call_ended', disconnect_deadline = 0, update_time = $2
 		WHERE call_id = $3 AND join_state IN ($4, $5)`,
 		GroupMemberLeft, now, call.CallID, GroupMemberJoined, GroupMemberDisconnected); err != nil {
 		return
 	}
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = 'call_ended', update_time = $2
 		WHERE call_id = $3 AND join_state IN ($4, $5, $6)`,
 		GroupMemberTimeout, now, call.CallID, GroupMemberInvited, GroupMemberRinging, GroupMemberAccepted); err != nil {

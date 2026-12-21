@@ -35,18 +35,18 @@ func (s *SeqConversation) Malloc(ctx context.Context, conversationID string, siz
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx,
-		`insert into seq_conversations(conversation_id, max_seq, min_seq) values($1, 0, 0)
+		`insert into seq_conversation(conversation_id, max_seq, min_seq) values($1, 0, 0)
 		 on conflict (conversation_id) do nothing`, conversationID); err != nil {
 		return 0, err
 	}
 	var persisted int64
 	if err := tx.QueryRow(ctx,
-		`select coalesce(max(seq), 0) from messages where conversation_id = $1`, conversationID).Scan(&persisted); err != nil {
+		`select coalesce(max(seq), 0) from message where conversation_id = $1`, conversationID).Scan(&persisted); err != nil {
 		return 0, fmt.Errorf("seq safety: read persisted max seq of %s failed: %w", conversationID, err)
 	}
 	var cur int64
 	if err := tx.QueryRow(ctx,
-		`select max_seq from seq_conversations where conversation_id = $1 for update`, conversationID).Scan(&cur); err != nil {
+		`select max_seq from seq_conversation where conversation_id = $1 for update`, conversationID).Scan(&cur); err != nil {
 		return 0, err
 	}
 	if cur < persisted {
@@ -56,7 +56,7 @@ func (s *SeqConversation) Malloc(ctx context.Context, conversationID string, siz
 	}
 	next := cur + size
 	if _, err := tx.Exec(ctx,
-		`update seq_conversations set max_seq = $2, updated_at = now() where conversation_id = $1`,
+		`update seq_conversation set max_seq = $2, updated_at = now() where conversation_id = $1`,
 		conversationID, next); err != nil {
 		return 0, err
 	}
@@ -69,7 +69,7 @@ func (s *SeqConversation) Malloc(ctx context.Context, conversationID string, siz
 func (s *SeqConversation) GetMaxSeq(ctx context.Context, conversationID string) (int64, error) {
 	var seq int64
 	err := s.db.conn(ctx).QueryRow(ctx,
-		`select max_seq from seq_conversations where conversation_id = $1`, conversationID).Scan(&seq)
+		`select max_seq from seq_conversation where conversation_id = $1`, conversationID).Scan(&seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -78,9 +78,9 @@ func (s *SeqConversation) GetMaxSeq(ctx context.Context, conversationID string) 
 
 func (s *SeqConversation) SetMaxSeq(ctx context.Context, conversationID string, seq int64) error {
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`insert into seq_conversations(conversation_id, max_seq, min_seq) values($1, $2, 0)
+		`insert into seq_conversation(conversation_id, max_seq, min_seq) values($1, $2, 0)
 		 on conflict (conversation_id) do update
-		   set max_seq = greatest(seq_conversations.max_seq, excluded.max_seq), updated_at = now()`,
+		   set max_seq = greatest(seq_conversation.max_seq, excluded.max_seq), updated_at = now()`,
 		conversationID, seq)
 	return err
 }
@@ -88,7 +88,7 @@ func (s *SeqConversation) SetMaxSeq(ctx context.Context, conversationID string, 
 func (s *SeqConversation) GetMinSeq(ctx context.Context, conversationID string) (int64, error) {
 	var seq int64
 	err := s.db.conn(ctx).QueryRow(ctx,
-		`select min_seq from seq_conversations where conversation_id = $1`, conversationID).Scan(&seq)
+		`select min_seq from seq_conversation where conversation_id = $1`, conversationID).Scan(&seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -97,7 +97,7 @@ func (s *SeqConversation) GetMinSeq(ctx context.Context, conversationID string) 
 
 func (s *SeqConversation) SetMinSeq(ctx context.Context, conversationID string, seq int64) error {
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`insert into seq_conversations(conversation_id, max_seq, min_seq) values($1, 0, $2)
+		`insert into seq_conversation(conversation_id, max_seq, min_seq) values($1, 0, $2)
 		 on conflict (conversation_id) do update set min_seq = excluded.min_seq, updated_at = now()`,
 		conversationID, seq)
 	return err

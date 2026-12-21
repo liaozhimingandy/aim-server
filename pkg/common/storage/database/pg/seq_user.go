@@ -19,7 +19,7 @@ func NewSeqUser(db *DB) database.SeqUser {
 
 func (s *SeqUserStore) get(ctx context.Context, conversationID, userID string, column string) (int64, error) {
 	var seq int64
-	err := s.db.conn(ctx).QueryRow(ctx, `select `+column+` from seq_users where user_id=$1 and conversation_id=$2`, userID, conversationID).Scan(&seq)
+	err := s.db.conn(ctx).QueryRow(ctx, `select `+column+` from seq_user where user_id=$1 and conversation_id=$2`, userID, conversationID).Scan(&seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// 与 Mongo 语义保持一致：不存在该用户的已读/最大/最小 seq 记录时视为 0，
 		// 由上层的 min/max 逻辑继续处理，避免把"尚无记录"当成错误向上冒泡。
@@ -30,7 +30,7 @@ func (s *SeqUserStore) get(ctx context.Context, conversationID, userID string, c
 
 func (s *SeqUserStore) set(ctx context.Context, conversationID, userID string, column string, seq int64) error {
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`insert into seq_users(user_id, conversation_id, `+column+`) values($1,$2,$3)
+		`insert into seq_user(user_id, conversation_id, `+column+`) values($1,$2,$3)
 		 on conflict (user_id, conversation_id) do update set `+column+`=excluded.`+column,
 		userID, conversationID, seq)
 	return errs.Wrap(err)
@@ -65,7 +65,7 @@ func (s *SeqUserStore) GetUserReadSeqs(ctx context.Context, userID string, conve
 		return nil, nil
 	}
 	rs, err := s.db.conn(ctx).Query(ctx,
-		`select conversation_id, read_seq from seq_users where user_id=$1 and conversation_id = any($2)`,
+		`select conversation_id, read_seq from seq_user where user_id=$1 and conversation_id = any($2)`,
 		userID, conversationIDs)
 	if err != nil {
 		return nil, errs.Wrap(err)

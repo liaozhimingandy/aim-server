@@ -24,7 +24,7 @@ func NewGroupMember(db *DB) database.GroupMember {
 }
 
 const groupMemberSelectSQL = `select group_id, user_id, nickname, face_url, role_level, join_source, inviter_user_id,
- operator_user_id, ex, join_time, mute_end_time from group_members`
+ operator_user_id, ex, join_time, mute_end_time from group_member`
 
 func scanGroupMembers(rs pgx.Rows) ([]*model.GroupMember, error) {
 	var out []*model.GroupMember
@@ -58,7 +58,7 @@ func (g *GroupMemberStore) Create(ctx context.Context, members []*model.GroupMem
 			muteEnd = v.MuteEndTime
 		}
 		batch.Queue(
-			`insert into group_members(group_id, user_id, nickname, face_url, role_level, join_source, inviter_user_id,
+			`insert into group_member(group_id, user_id, nickname, face_url, role_level, join_source, inviter_user_id,
 			 operator_user_id, ex, join_time, mute_end_time)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (group_id, user_id) do nothing`,
 			v.GroupID, v.UserID, v.Nickname, v.FaceURL, v.RoleLevel, v.JoinSource, v.InviterUserID,
@@ -88,12 +88,12 @@ func (g *GroupMemberStore) Create(ctx context.Context, members []*model.GroupMem
 
 func (g *GroupMemberStore) Delete(ctx context.Context, groupID string, userIDs []string) error {
 	if len(userIDs) == 0 {
-		if _, err := g.db.conn(ctx).Exec(ctx, `delete from group_members where group_id=$1`, groupID); err != nil {
+		if _, err := g.db.conn(ctx).Exec(ctx, `delete from group_member where group_id=$1`, groupID); err != nil {
 			return errs.Wrap(err)
 		}
 		return g.member.Delete(ctx, groupID)
 	}
-	if _, err := g.db.conn(ctx).Exec(ctx, `delete from group_members where group_id=$1 and user_id = any($2)`, groupID, userIDs); err != nil {
+	if _, err := g.db.conn(ctx).Exec(ctx, `delete from group_member where group_id=$1 and user_id = any($2)`, groupID, userIDs); err != nil {
 		return errs.Wrap(err)
 	}
 	if err := g.member.IncrVersion(ctx, groupID, userIDs, model.VersionStateDelete); err != nil {
@@ -116,7 +116,7 @@ func (g *GroupMemberStore) Update(ctx context.Context, groupID, userID string, d
 		return err
 	}
 	vals = append(vals, groupID, userID)
-	if _, err := g.db.conn(ctx).Exec(ctx, fmt.Sprintf("update group_members set %s where group_id=$%d and user_id=$%d",
+	if _, err := g.db.conn(ctx).Exec(ctx, fmt.Sprintf("update group_member set %s where group_id=$%d and user_id=$%d",
 		joinSets(sets), len(vals)-1, len(vals)), vals...); err != nil {
 		return errs.Wrap(err)
 	}
@@ -147,7 +147,7 @@ func (g *GroupMemberStore) UpdateUserRoleLevels(ctx context.Context, groupID, fi
 }
 
 func (g *GroupMemberStore) FindMemberUserID(ctx context.Context, groupID string) ([]string, error) {
-	rs, err := g.db.conn(ctx).Query(ctx, `select user_id from group_members where group_id=$1 order by join_time asc`, groupID)
+	rs, err := g.db.conn(ctx).Query(ctx, `select user_id from group_member where group_id=$1 order by join_time asc`, groupID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -223,7 +223,7 @@ func (g *GroupMemberStore) SearchMember(ctx context.Context, keyword, groupID st
 		where += fmt.Sprintf(" and (user_id ilike $%d or nickname ilike $%d)", len(args), len(args))
 	}
 	var total int64
-	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_members where `+where, args...).Scan(&total); err != nil {
+	if err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_member where `+where, args...).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	args = append(args, p.GetShowNumber(), (p.GetPageNumber()-1)*p.GetShowNumber())
@@ -238,7 +238,7 @@ func (g *GroupMemberStore) SearchMember(ctx context.Context, keyword, groupID st
 }
 
 func (g *GroupMemberStore) FindRoleLevelUserIDs(ctx context.Context, groupID string, roleLevel int32) ([]string, error) {
-	rs, err := g.db.conn(ctx).Query(ctx, `select user_id from group_members where group_id=$1 and role_level=$2`, groupID, roleLevel)
+	rs, err := g.db.conn(ctx).Query(ctx, `select user_id from group_member where group_id=$1 and role_level=$2`, groupID, roleLevel)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -247,7 +247,7 @@ func (g *GroupMemberStore) FindRoleLevelUserIDs(ctx context.Context, groupID str
 }
 
 func (g *GroupMemberStore) FindUserJoinedGroupID(ctx context.Context, userID string) ([]string, error) {
-	rs, err := g.db.conn(ctx).Query(ctx, `select group_id from group_members where user_id=$1`, userID)
+	rs, err := g.db.conn(ctx).Query(ctx, `select group_id from group_member where user_id=$1`, userID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -257,12 +257,12 @@ func (g *GroupMemberStore) FindUserJoinedGroupID(ctx context.Context, userID str
 
 func (g *GroupMemberStore) TakeGroupMemberNum(ctx context.Context, groupID string) (int64, error) {
 	var total int64
-	err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_members where group_id=$1`, groupID).Scan(&total)
+	err := g.db.conn(ctx).QueryRow(ctx, `select count(*) from group_member where group_id=$1`, groupID).Scan(&total)
 	return total, errs.Wrap(err)
 }
 
 func (g *GroupMemberStore) FindUserManagedGroupID(ctx context.Context, userID string) ([]string, error) {
-	rs, err := g.db.conn(ctx).Query(ctx, `select group_id from group_members where user_id=$1 and role_level = any($2)`, userID,
+	rs, err := g.db.conn(ctx).Query(ctx, `select group_id from group_member where user_id=$1 and role_level = any($2)`, userID,
 		[]int32{constant.GroupOwner, constant.GroupAdmin})
 	if err != nil {
 		return nil, errs.Wrap(err)

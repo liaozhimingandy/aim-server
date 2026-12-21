@@ -52,7 +52,7 @@ func getGroupInfoFrom(ctx context.Context, q rowQuerier, groupID string) (*Group
 	var g GroupInfo
 	err := q.QueryRow(ctx, `
 		SELECT group_id, status, group_type, creator_user_id
-		  FROM groups WHERE group_id = $1`, groupID).Scan(&g.GroupID, &g.Status, &g.GroupType, &g.OwnerID)
+		  FROM app_group WHERE group_id = $1`, groupID).Scan(&g.GroupID, &g.Status, &g.GroupType, &g.OwnerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errGroupNotFound
 	}
@@ -67,7 +67,7 @@ func getGroupMemberInfoFrom(ctx context.Context, q rowQuerier, groupID, userID s
 	var m GroupMemberInfo
 	err := q.QueryRow(ctx, `
 		SELECT user_id, role_level, (mute_end_time IS NOT NULL AND mute_end_time > now())
-		  FROM group_members WHERE group_id = $1 AND user_id = $2`, groupID, userID).Scan(&m.UserID, &m.RoleLevel, &m.Muted)
+		  FROM group_member WHERE group_id = $1 AND user_id = $2`, groupID, userID).Scan(&m.UserID, &m.RoleLevel, &m.Muted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -78,7 +78,7 @@ func getGroupMemberInfoFrom(ctx context.Context, q rowQuerier, groupID, userID s
 }
 
 func listGroupMemberIDsFrom(ctx context.Context, q rowsQuerier, groupID string) ([]string, error) {
-	rows, err := q.Query(ctx, `SELECT user_id FROM group_members WHERE group_id = $1 ORDER BY user_id`, groupID)
+	rows, err := q.Query(ctx, `SELECT user_id FROM group_member WHERE group_id = $1 ORDER BY user_id`, groupID)
 	if err != nil {
 		return nil, err
 	}

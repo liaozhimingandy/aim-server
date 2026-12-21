@@ -49,12 +49,12 @@ func (s *Service) parseRoomName(room string) (kind int16, callID string, ok bool
 
 // getSingleCallByRoomFrom 按 room 名查单人通话；不存在返回 (nil, ErrCallNotFound)。
 func getSingleCallByRoomFrom(ctx context.Context, q rowQuerier, room string) (*Call, error) {
-	return scanCall(q.QueryRow(ctx, `SELECT `+callColumns+` FROM rtc_calls WHERE room_name = $1 LIMIT 1`, room))
+	return scanCall(q.QueryRow(ctx, `SELECT `+callColumns+` FROM rtc_call WHERE room_name = $1 LIMIT 1`, room))
 }
 
 // getGroupCallByRoomFrom 按 room 名查群通话；不存在返回 (nil, ErrGroupCallNotFound)。
 func getGroupCallByRoomFrom(ctx context.Context, q rowQuerier, room string) (*GroupCall, error) {
-	return scanGroupCall(q.QueryRow(ctx, `SELECT `+groupCallColumns+` FROM rtc_group_calls WHERE room_name = $1 LIMIT 1`, room))
+	return scanGroupCall(q.QueryRow(ctx, `SELECT `+groupCallColumns+` FROM rtc_group_call WHERE room_name = $1 LIMIT 1`, room))
 }
 
 // getGroupMemberByIdentityFrom 按 participant_identity 在当前成员表中查成员行。
@@ -64,7 +64,7 @@ func getGroupMemberByIdentityFrom(ctx context.Context, q rowQuerier, callID, ide
 		return nil, nil
 	}
 	m, err := scanGroupMember(q.QueryRow(ctx, `SELECT `+groupMemberColumns+`
-		FROM rtc_group_call_members WHERE call_id = $1 AND participant_identity = $2 LIMIT 1`, callID, identity))
+		FROM rtc_group_call_member WHERE call_id = $1 AND participant_identity = $2 LIMIT 1`, callID, identity))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -76,7 +76,7 @@ func getMemberMediaWatermark(ctx context.Context, q rowQuerier, callID, userID s
 	var ts int64
 	var eid string
 	err := q.QueryRow(ctx, `SELECT last_media_event_time, last_media_event_id
-		FROM rtc_group_call_members WHERE call_id = $1 AND user_id = $2`, callID, userID).Scan(&ts, &eid)
+		FROM rtc_group_call_member WHERE call_id = $1 AND user_id = $2`, callID, userID).Scan(&ts, &eid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, "", nil
 	}

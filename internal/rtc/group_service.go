@@ -32,14 +32,14 @@ func scanGroupCall(row pgx.Row) (*GroupCall, error) {
 }
 
 func getGroupCallFrom(ctx context.Context, q rowQuerier, callID string) (*GroupCall, error) {
-	return scanGroupCall(q.QueryRow(ctx, `SELECT `+groupCallColumns+` FROM rtc_group_calls WHERE call_id = $1`, callID))
+	return scanGroupCall(q.QueryRow(ctx, `SELECT `+groupCallColumns+` FROM rtc_group_call WHERE call_id = $1`, callID))
 }
 
 // lockGroupCallFrom 在事务内对群通话主记录加行锁（SELECT ... FOR UPDATE），
 // 是「人数校验 + 成员占位」原子化的串行化点：所有实例的 join/leave/end/remove
 // 都先拿这一行的锁，跨进程有效。
 func lockGroupCallFrom(ctx context.Context, q rowQuerier, callID string) (*GroupCall, error) {
-	return scanGroupCall(q.QueryRow(ctx, `SELECT `+groupCallColumns+` FROM rtc_group_calls WHERE call_id = $1 FOR UPDATE`, callID))
+	return scanGroupCall(q.QueryRow(ctx, `SELECT `+groupCallColumns+` FROM rtc_group_call WHERE call_id = $1 FOR UPDATE`, callID))
 }
 
 func scanGroupMember(row pgx.Row) (*GroupMember, error) {
@@ -55,7 +55,7 @@ func scanGroupMember(row pgx.Row) (*GroupMember, error) {
 // getGroupMemberFrom 返回成员行；不存在时返回 (nil, nil)。
 func getGroupMemberFrom(ctx context.Context, q rowQuerier, callID, userID string) (*GroupMember, error) {
 	m, err := scanGroupMember(q.QueryRow(ctx, `SELECT `+groupMemberColumns+`
-		FROM rtc_group_call_members WHERE call_id = $1 AND user_id = $2`, callID, userID))
+		FROM rtc_group_call_member WHERE call_id = $1 AND user_id = $2`, callID, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -64,7 +64,7 @@ func getGroupMemberFrom(ctx context.Context, q rowQuerier, callID, userID string
 
 func listGroupMembersFrom(ctx context.Context, q rowsQuerier, callID string) ([]*GroupMember, error) {
 	rows, err := q.Query(ctx, `SELECT `+groupMemberColumns+`
-		FROM rtc_group_call_members WHERE call_id = $1 ORDER BY joined_at ASC, user_id ASC`, callID)
+		FROM rtc_group_call_member WHERE call_id = $1 ORDER BY joined_at ASC, user_id ASC`, callID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func listGroupMembersFrom(ctx context.Context, q rowsQuerier, callID string) ([]
 func countOccupiedGroupMembersFrom(ctx context.Context, q rowQuerier, callID, excludeUserID string) (int, error) {
 	var n int
 	err := q.QueryRow(ctx, `
-		SELECT count(1) FROM rtc_group_call_members
+		SELECT count(1) FROM rtc_group_call_member
 		 WHERE call_id = $1 AND join_state IN ($2, $3) AND ($4 = '' OR user_id <> $4)`,
 		callID, GroupMemberJoined, GroupMemberDisconnected, excludeUserID).Scan(&n)
 	return n, err
@@ -96,7 +96,7 @@ func countOccupiedGroupMembersFrom(ctx context.Context, q rowQuerier, callID, ex
 func userInActiveCallFrom(ctx context.Context, q rowQuerier, userID string) (bool, error) {
 	var n int
 	err := q.QueryRow(ctx, `
-		SELECT count(1) FROM rtc_calls
+		SELECT count(1) FROM rtc_call
 		 WHERE state IN ($1, $2, $3) AND (caller_id = $4 OR callee_id = $4)`,
 		StateInitiating, StateRinging, StateConnected, userID).Scan(&n)
 	if err != nil {
@@ -106,8 +106,8 @@ func userInActiveCallFrom(ctx context.Context, q rowQuerier, userID string) (boo
 		return true, nil
 	}
 	err = q.QueryRow(ctx, `
-		SELECT count(1) FROM rtc_group_call_members m
-		  JOIN rtc_group_calls c ON c.call_id = m.call_id
+		SELECT count(1) FROM rtc_group_call_member m
+		  JOIN rtc_group_call c ON c.call_id = m.call_id
 		 WHERE m.user_id = $1 AND c.state = $2 AND m.join_state IN ($3, $4)`,
 		userID, GroupCallStateActive, GroupMemberJoined, GroupMemberDisconnected).Scan(&n)
 	if err != nil {
@@ -233,7 +233,7 @@ func (s *Service) StartGroupCall(ctx context.Context, initiatorID, groupID strin
 
 	// 同一个群只允许一场进行中的群通话。
 	var activeID string
-	err = tx.QueryRow(ctx, `SELECT call_id FROM rtc_group_calls WHERE group_id = $1 AND state = $2 LIMIT 1`,
+	err = tx.QueryRow(ctx, `SELECT call_id FROM rtc_group_call WHERE group_id = $1 AND state = $2 LIMIT 1`,
 		groupID, GroupCallStateActive).Scan(&activeID)
 	if err == nil {
 		return nil, nil, ErrGroupCallActive
@@ -273,7 +273,7 @@ func (s *Service) StartGroupCall(ctx context.Context, initiatorID, groupID strin
 		MsgStatus:       msgStatusNone,
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO rtc_group_calls (call_id, group_id, room_name, call_type, initiator_id, initiator_device,
+		INSERT INTO rtc_group_call (call_id, group_id, room_name, call_type, initiator_id, initiator_device,
 		                             state, max_participants, created_time, update_time)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
 		call.CallID, call.GroupID, call.RoomName, call.CallType, call.InitiatorID, call.InitiatorDevice,
@@ -282,7 +282,7 @@ func (s *Service) StartGroupCall(ctx context.Context, initiatorID, groupID strin
 	}
 	// 发起者直接进入 joined，计入第 1 个名额。
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO rtc_group_call_members (call_id, group_id, user_id, device_id, participant_identity,
+		INSERT INTO rtc_group_call_member (call_id, group_id, user_id, device_id, participant_identity,
 		                                    join_state, invited_by, joined_at, update_time)
 		VALUES ($1,$2,$3,$4,$5,$6,'self',$7,$7)`,
 		call.CallID, call.GroupID, initiatorID, deviceID,
@@ -291,7 +291,7 @@ func (s *Service) StartGroupCall(ctx context.Context, initiatorID, groupID strin
 	}
 	for _, uid := range invitees {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO rtc_group_call_members (call_id, group_id, user_id, join_state, invited_by, update_time)
+			INSERT INTO rtc_group_call_member (call_id, group_id, user_id, join_state, invited_by, update_time)
 			VALUES ($1,$2,$3,$4,$5,$6)`,
 			call.CallID, call.GroupID, uid, GroupMemberInvited, initiatorID, now); err != nil {
 			return nil, nil, err
@@ -333,7 +333,7 @@ func (s *Service) StartGroupCall(ctx context.Context, initiatorID, groupID strin
 	})
 	if len(invitees) > 0 {
 		// invited → ringing：邀请事件已推送，等待成员响应。
-		if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_call_members SET join_state = $1, update_time = $2
+		if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_call_member SET join_state = $1, update_time = $2
 			WHERE call_id = $3 AND join_state = $4`, GroupMemberRinging, now, call.CallID, GroupMemberInvited); err != nil {
 			log.ZWarn(ctx, "mark group call invitees ringing failed", err, "callID", call.CallID)
 		}
@@ -381,11 +381,11 @@ func (s *Service) InviteGroupMembers(ctx context.Context, callID, operatorID str
 		// 仅对未加入/未邀请过的成员生效；joined/joined 态重复邀请不改变状态。
 		var out string
 		err := tx.QueryRow(ctx, `
-			INSERT INTO rtc_group_call_members (call_id, group_id, user_id, join_state, invited_by, update_time)
+			INSERT INTO rtc_group_call_member (call_id, group_id, user_id, join_state, invited_by, update_time)
 			VALUES ($1,$2,$3,$4,$5,$6)
 			ON CONFLICT (call_id, user_id) DO UPDATE
 			   SET join_state = $4, invited_by = $5, end_reason = '', update_time = $6
-			 WHERE rtc_group_call_members.join_state IN ($7,$8,$9,$10)
+			 WHERE rtc_group_call_member.join_state IN ($7,$8,$9,$10)
 			RETURNING user_id`,
 			call.CallID, call.GroupID, uid, GroupMemberInvited, operatorID, now,
 			GroupMemberLeft, GroupMemberRejected, GroupMemberTimeout, GroupMemberRemoved).Scan(&out)
@@ -409,7 +409,7 @@ func (s *Service) InviteGroupMembers(ctx context.Context, callID, operatorID str
 		})
 	}
 	if len(newlyInvited) > 0 {
-		if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_call_members SET join_state = $1, update_time = $2
+		if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_call_member SET join_state = $1, update_time = $2
 			WHERE call_id = $3 AND join_state = $4`, GroupMemberRinging, now, call.CallID, GroupMemberInvited); err != nil {
 			log.ZWarn(ctx, "mark group call invitees ringing failed", err, "callID", call.CallID)
 		}
@@ -452,7 +452,7 @@ func (s *Service) AcceptGroupCall(ctx context.Context, callID, userID, deviceID 
 	switch {
 	case m == nil:
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO rtc_group_call_members (call_id, group_id, user_id, device_id, join_state, invited_by, update_time)
+			INSERT INTO rtc_group_call_member (call_id, group_id, user_id, device_id, join_state, invited_by, update_time)
 			VALUES ($1,$2,$3,$4,$5,'self',$6)`,
 			call.CallID, call.GroupID, userID, deviceID, GroupMemberAccepted, now); err != nil {
 			return nil, nil, err
@@ -460,14 +460,14 @@ func (s *Service) AcceptGroupCall(ctx context.Context, callID, userID, deviceID 
 		changed = true
 	case m.JoinState == GroupMemberAccepted:
 		if m.DeviceID != deviceID {
-			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members SET device_id = $1, update_time = $2
+			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member SET device_id = $1, update_time = $2
 				WHERE call_id = $3 AND user_id = $4`, deviceID, now, callID, userID); err != nil {
 				return nil, nil, err
 			}
 		}
 	case m.JoinState == GroupMemberInvited || m.JoinState == GroupMemberRinging ||
 		m.JoinState == GroupMemberLeft || m.JoinState == GroupMemberTimeout:
-		if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+		if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 			SET join_state = $1, device_id = $2, left_at = 0, end_reason = '', update_time = $3
 			WHERE call_id = $4 AND user_id = $5`,
 			GroupMemberAccepted, deviceID, now, callID, userID); err != nil {
@@ -552,7 +552,7 @@ func (s *Service) RejectGroupCall(ctx context.Context, callID, userID, deviceID,
 		return nil, nil, ErrStateConflict
 	}
 	now := time.Now().UnixMilli()
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = $3, device_id = CASE WHEN device_id = '' THEN $4 ELSE device_id END,
 		    disconnect_deadline = 0, update_time = $2
 		WHERE call_id = $5 AND user_id = $6`,
@@ -580,7 +580,7 @@ func (s *Service) RejectGroupCall(ctx context.Context, callID, userID, deviceID,
 // JoinGroupCall 加入群通话的媒体房间（原子占名额 + 签发 token）。
 //
 // 这是「9 人并发控制」的唯一入口，原子性由 PostgreSQL 事务 + 主记录行锁保证：
-//  1. SELECT ... FOR UPDATE 锁住 rtc_group_calls 的该场通话行（跨实例串行化）；
+//  1. SELECT ... FOR UPDATE 锁住 rtc_group_call 的该场通话行（跨实例串行化）；
 //  2. 同一用户已有 joined/disconnected 行 → 幂等或原子设备切换（不重复占名额）；
 //  3. 其他情况先统计占名额人数（joined + disconnected），>= max_participants 直接
 //     返回 ErrGroupCallFull，第 10 个不同用户不可能写入 joined；
@@ -634,7 +634,7 @@ func (s *Service) JoinGroupCall(ctx context.Context, callID, userID, deviceID st
 		if m.DeviceID == deviceID {
 			// 幂等重复加入：同一设备返回同一 identity 的新 token，不重复占名额。
 			if m.JoinState == GroupMemberDisconnected {
-				if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+				if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 					SET join_state = $1, disconnect_deadline = 0, update_time = $2
 					WHERE call_id = $3 AND user_id = $4`, GroupMemberJoined, now, callID, userID); err != nil {
 					return nil, nil, err
@@ -643,7 +643,7 @@ func (s *Service) JoinGroupCall(ctx context.Context, callID, userID, deviceID st
 		} else {
 			// 同一用户的另一台设备：服务端原子替换活动设备，名额仍只占 1 个。
 			oldIdentity = m.ParticipantIdentity
-			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 				SET device_id = $1, participant_identity = $2, join_state = $3, disconnect_deadline = 0, update_time = $4
 				WHERE call_id = $5 AND user_id = $6`,
 				deviceID, groupParticipantIdentity(call.CallID, userID, deviceID), GroupMemberJoined, now, callID, userID); err != nil {
@@ -663,8 +663,8 @@ func (s *Service) JoinGroupCall(ctx context.Context, callID, userID, deviceID st
 		// 同一用户不能同时在另一场进行中的通话里占名额。
 		var other int
 		if err := tx.QueryRow(ctx, `
-			SELECT count(1) FROM rtc_group_call_members m
-			  JOIN rtc_group_calls c ON c.call_id = m.call_id
+			SELECT count(1) FROM rtc_group_call_member m
+			  JOIN rtc_group_call c ON c.call_id = m.call_id
 			 WHERE m.user_id = $1 AND m.call_id <> $2 AND c.state = $3 AND m.join_state IN ($4, $5)`,
 			userID, call.CallID, GroupCallStateActive, GroupMemberJoined, GroupMemberDisconnected).Scan(&other); err != nil {
 			return nil, nil, err
@@ -674,7 +674,7 @@ func (s *Service) JoinGroupCall(ctx context.Context, callID, userID, deviceID st
 		}
 		var single int
 		if err := tx.QueryRow(ctx, `
-			SELECT count(1) FROM rtc_calls WHERE state IN ($1,$2,$3) AND (caller_id = $4 OR callee_id = $4)`,
+			SELECT count(1) FROM rtc_call WHERE state IN ($1,$2,$3) AND (caller_id = $4 OR callee_id = $4)`,
 			StateInitiating, StateRinging, StateConnected, userID).Scan(&single); err != nil {
 			return nil, nil, err
 		}
@@ -684,7 +684,7 @@ func (s *Service) JoinGroupCall(ctx context.Context, callID, userID, deviceID st
 		identity := groupParticipantIdentity(call.CallID, userID, deviceID)
 		if m == nil {
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO rtc_group_call_members (call_id, group_id, user_id, device_id, participant_identity,
+				INSERT INTO rtc_group_call_member (call_id, group_id, user_id, device_id, participant_identity,
 				                                    join_state, invited_by, joined_at, update_time)
 				VALUES ($1,$2,$3,$4,$5,$6,'self',$7,$7)`,
 				call.CallID, call.GroupID, userID, deviceID, identity, GroupMemberJoined, now); err != nil {
@@ -692,7 +692,7 @@ func (s *Service) JoinGroupCall(ctx context.Context, callID, userID, deviceID st
 			}
 		} else {
 			if _, err := tx.Exec(ctx, `
-				UPDATE rtc_group_call_members
+				UPDATE rtc_group_call_member
 				   SET device_id = $1, participant_identity = $2, join_state = $3,
 				       joined_at = CASE WHEN joined_at = 0 THEN $4 ELSE joined_at END,
 				       left_at = 0, end_reason = '', disconnect_deadline = 0, update_time = $4
@@ -702,7 +702,7 @@ func (s *Service) JoinGroupCall(ctx context.Context, callID, userID, deviceID st
 			}
 		}
 		if call.StartedTime == 0 && userID != call.InitiatorID {
-			if _, err := tx.Exec(ctx, `UPDATE rtc_group_calls SET started_time = $1, update_time = $1
+			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call SET started_time = $1, update_time = $1
 				WHERE call_id = $2 AND started_time = 0`, now, call.CallID); err != nil {
 				return nil, nil, err
 			}
@@ -780,7 +780,7 @@ func (s *Service) LeaveGroupCall(ctx context.Context, callID, userID, deviceID, 
 		return nil, ErrDeviceUnauthorized
 	}
 	identity := m.ParticipantIdentity
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = $3, disconnect_deadline = 0, update_time = $2
 		WHERE call_id = $4 AND user_id = $5`, GroupMemberLeft, now, reason, callID, userID); err != nil {
 		return nil, err
@@ -792,7 +792,7 @@ func (s *Service) LeaveGroupCall(ctx context.Context, callID, userID, deviceID, 
 	ended := false
 	if remaining == 0 {
 		ended = true
-		if _, err := tx.Exec(ctx, `UPDATE rtc_group_calls
+		if _, err := tx.Exec(ctx, `UPDATE rtc_group_call
 			SET state = $1, end_time = $2, end_reason = 'all_left', update_time = $2,
 			    msg_status = CASE WHEN msg_status = 0 THEN $3 ELSE msg_status END
 			WHERE call_id = $4 AND state = $5`,
@@ -864,7 +864,7 @@ func (s *Service) EndGroupCall(ctx context.Context, callID, userID, reason strin
 		msgStatus = msgStatusAbandoned
 	}
 	now := time.Now().UnixMilli()
-	res, err := tx.Exec(ctx, `UPDATE rtc_group_calls
+	res, err := tx.Exec(ctx, `UPDATE rtc_group_call
 		SET state = $1, end_time = $2, end_reason = $3, update_time = $2,
 		    msg_status = CASE WHEN msg_status = 0 THEN $4 ELSE msg_status END
 		WHERE call_id = $5 AND state = $6`,
@@ -876,13 +876,13 @@ func (s *Service) EndGroupCall(ctx context.Context, callID, userID, reason strin
 		return nil, ErrCallTerminated
 	}
 	// 占名额的成员 → left；仍在邀请/已接受的成员 → timeout（通话已结束，未响应）。
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = 'call_ended', disconnect_deadline = 0, update_time = $2
 		WHERE call_id = $3 AND join_state IN ($4, $5)`,
 		GroupMemberLeft, now, callID, GroupMemberJoined, GroupMemberDisconnected); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = 'call_ended', update_time = $2
 		WHERE call_id = $3 AND join_state IN ($4, $5, $6)`,
 		GroupMemberTimeout, now, callID, GroupMemberInvited, GroupMemberRinging, GroupMemberAccepted); err != nil {
@@ -959,7 +959,7 @@ func (s *Service) RemoveGroupCallMember(ctx context.Context, callID, operatorID,
 		return nil, ErrStateConflict
 	}
 	now := time.Now().UnixMilli()
-	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+	if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 		SET join_state = $1, left_at = $2, end_reason = $3, disconnect_deadline = 0, update_time = $2
 		WHERE call_id = $4 AND user_id = $5`, GroupMemberRemoved, now, reason, callID, targetUserID); err != nil {
 		return nil, err
@@ -971,7 +971,7 @@ func (s *Service) RemoveGroupCallMember(ctx context.Context, callID, operatorID,
 	ended := false
 	if remaining == 0 {
 		ended = true
-		if _, err := tx.Exec(ctx, `UPDATE rtc_group_calls
+		if _, err := tx.Exec(ctx, `UPDATE rtc_group_call
 			SET state = $1, end_time = $2, end_reason = 'all_left', update_time = $2,
 			    msg_status = CASE WHEN msg_status = 0 THEN $3 ELSE msg_status END
 			WHERE call_id = $4 AND state = $5`,
@@ -1043,7 +1043,7 @@ func (s *Service) ReportGroupConnection(ctx context.Context, callID, userID, dev
 	switch state {
 	case "disconnected":
 		if m.JoinState == GroupMemberJoined {
-			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 				SET join_state = $1, disconnect_deadline = $2, update_time = $3
 				WHERE call_id = $4 AND user_id = $5`,
 				GroupMemberDisconnected, now+s.cfg.DisconnectGraceMS(), now, callID, userID); err != nil {
@@ -1058,7 +1058,7 @@ func (s *Service) ReportGroupConnection(ctx context.Context, callID, userID, dev
 			if m.DisconnectDeadline > 0 && m.DisconnectDeadline < now {
 				return nil, nil, ErrStateConflict // 宽限期已过，需重新 join 占位
 			}
-			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_members
+			if _, err := tx.Exec(ctx, `UPDATE rtc_group_call_member
 				SET join_state = $1, disconnect_deadline = 0, update_time = $2,
 				    last_media_event_time = GREATEST(last_media_event_time, $2)
 				WHERE call_id = $3 AND user_id = $4`, GroupMemberJoined, now, callID, userID); err != nil {
@@ -1141,8 +1141,8 @@ func (s *Service) ListIncomingGroupCalls(ctx context.Context, userID string) ([]
 		SELECT c.call_id, c.group_id, c.room_name, c.call_type, c.initiator_id, c.initiator_device, c.state,
 		       c.max_participants, c.created_time, c.started_time, c.end_time, c.end_reason, c.room_cleaned,
 		       c.msg_status, c.msg_attempts, c.message_id, c.message_time, c.update_time
-		  FROM rtc_group_calls c
-		  JOIN rtc_group_call_members m ON m.call_id = c.call_id
+		  FROM rtc_group_call c
+		  JOIN rtc_group_call_member m ON m.call_id = c.call_id
 		 WHERE m.user_id = $1 AND m.join_state IN ($2, $3) AND c.state = $4
 		 ORDER BY c.created_time DESC LIMIT 20`,
 		userID, GroupMemberInvited, GroupMemberRinging, GroupCallStateActive)

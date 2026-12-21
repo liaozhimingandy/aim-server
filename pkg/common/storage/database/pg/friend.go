@@ -21,7 +21,7 @@ func NewFriend(db *DB) database.Friend {
 	return &FriendStore{db: db, owner: NewVersionLog(db)}
 }
 
-const friendSelectSQL = `select owner_user_id, friend_user_id, remark, add_source, operator_user_id, ex, is_pinned, create_time from friends`
+const friendSelectSQL = `select owner_user_id, friend_user_id, remark, add_source, operator_user_id, ex, is_pinned, create_time from friend`
 
 func scanFriends(rs pgx.Rows) ([]*model.Friend, error) {
 	var out []*model.Friend
@@ -46,7 +46,7 @@ func (f *FriendStore) Create(ctx context.Context, friends []*model.Friend) error
 			ct = time.Now()
 		}
 		batch.Queue(
-			`insert into friends(owner_user_id, friend_user_id, remark, add_source, operator_user_id, ex, is_pinned, create_time)
+			`insert into friend(owner_user_id, friend_user_id, remark, add_source, operator_user_id, ex, is_pinned, create_time)
 			 values($1,$2,$3,$4,$5,$6,$7,$8) on conflict (owner_user_id, friend_user_id) do nothing`,
 			v.OwnerUserID, v.FriendUserID, v.Remark, v.AddSource, v.OperatorUserID, v.Ex, v.IsPinned, ct)
 	}
@@ -69,7 +69,7 @@ func (f *FriendStore) Delete(ctx context.Context, ownerUserID string, friendUser
 	if len(friendUserIDs) == 0 {
 		return nil
 	}
-	if _, err := f.db.conn(ctx).Exec(ctx, `delete from friends where owner_user_id=$1 and friend_user_id = any($2)`,
+	if _, err := f.db.conn(ctx).Exec(ctx, `delete from friend where owner_user_id=$1 and friend_user_id = any($2)`,
 		ownerUserID, friendUserIDs); err != nil {
 		return errs.Wrap(err)
 	}
@@ -89,7 +89,7 @@ func (f *FriendStore) UpdateByMap(ctx context.Context, ownerUserID, friendUserID
 		return err
 	}
 	vals = append(vals, ownerUserID, friendUserID)
-	if _, err := f.db.conn(ctx).Exec(ctx, fmt.Sprintf("update friends set %s where owner_user_id=$%d and friend_user_id=$%d",
+	if _, err := f.db.conn(ctx).Exec(ctx, fmt.Sprintf("update friend set %s where owner_user_id=$%d and friend_user_id=$%d",
 		joinSets(sets), len(vals)-1, len(vals)), vals...); err != nil {
 		return errs.Wrap(err)
 	}
@@ -155,7 +155,7 @@ const friendOrderBy = ` order by is_pinned desc, create_time asc`
 
 func (f *FriendStore) FindOwnerFriends(ctx context.Context, ownerUserID string, p pagination.Pagination) (int64, []*model.Friend, error) {
 	var total int64
-	if err := f.db.conn(ctx).QueryRow(ctx, `select count(*) from friends where owner_user_id=$1`, ownerUserID).Scan(&total); err != nil {
+	if err := f.db.conn(ctx).QueryRow(ctx, `select count(*) from friend where owner_user_id=$1`, ownerUserID).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	rs, err := f.db.conn(ctx).Query(ctx, friendSelectSQL+` where owner_user_id=$1`+friendOrderBy+` limit $2 offset $3`,
@@ -170,7 +170,7 @@ func (f *FriendStore) FindOwnerFriends(ctx context.Context, ownerUserID string, 
 
 func (f *FriendStore) FindInWhoseFriends(ctx context.Context, friendUserID string, p pagination.Pagination) (int64, []*model.Friend, error) {
 	var total int64
-	if err := f.db.conn(ctx).QueryRow(ctx, `select count(*) from friends where friend_user_id=$1`, friendUserID).Scan(&total); err != nil {
+	if err := f.db.conn(ctx).QueryRow(ctx, `select count(*) from friend where friend_user_id=$1`, friendUserID).Scan(&total); err != nil {
 		return 0, nil, errs.Wrap(err)
 	}
 	rs, err := f.db.conn(ctx).Query(ctx, friendSelectSQL+` where friend_user_id=$1`+friendOrderBy+` limit $2 offset $3`,
@@ -184,7 +184,7 @@ func (f *FriendStore) FindInWhoseFriends(ctx context.Context, friendUserID strin
 }
 
 func (f *FriendStore) FindFriendUserIDs(ctx context.Context, ownerUserID string) ([]string, error) {
-	rs, err := f.db.conn(ctx).Query(ctx, `select friend_user_id from friends where owner_user_id=$1`+friendOrderBy, ownerUserID)
+	rs, err := f.db.conn(ctx).Query(ctx, `select friend_user_id from friend where owner_user_id=$1`+friendOrderBy, ownerUserID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -213,7 +213,7 @@ func (f *FriendStore) UpdateFriends(ctx context.Context, ownerUserID string, fri
 		return err
 	}
 	vals = append(vals, ownerUserID, friendUserIDs)
-	if _, err := f.db.conn(ctx).Exec(ctx, fmt.Sprintf("update friends set %s where owner_user_id=$%d and friend_user_id = any($%d)",
+	if _, err := f.db.conn(ctx).Exec(ctx, fmt.Sprintf("update friend set %s where owner_user_id=$%d and friend_user_id = any($%d)",
 		joinSets(sets), len(vals)-1, len(vals)), vals...); err != nil {
 		return errs.Wrap(err)
 	}
@@ -229,7 +229,7 @@ func (f *FriendStore) FindIncrVersion(ctx context.Context, ownerUserID string, v
 }
 
 func (f *FriendStore) FindFriendUserID(ctx context.Context, friendUserID string) ([]string, error) {
-	rs, err := f.db.conn(ctx).Query(ctx, `select owner_user_id from friends where friend_user_id=$1`+friendOrderBy, friendUserID)
+	rs, err := f.db.conn(ctx).Query(ctx, `select owner_user_id from friend where friend_user_id=$1`+friendOrderBy, friendUserID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -238,7 +238,7 @@ func (f *FriendStore) FindFriendUserID(ctx context.Context, friendUserID string)
 }
 
 func (f *FriendStore) FindOwnerFriendUserIds(ctx context.Context, ownerUserID string, limit int) ([]string, error) {
-	rs, err := f.db.conn(ctx).Query(ctx, `select friend_user_id from friends where owner_user_id=$1`+friendOrderBy+` limit $2`, ownerUserID, limit)
+	rs, err := f.db.conn(ctx).Query(ctx, `select friend_user_id from friend where owner_user_id=$1`+friendOrderBy+` limit $2`, ownerUserID, limit)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}

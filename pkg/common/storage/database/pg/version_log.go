@@ -20,7 +20,7 @@ func NewVersionLog(db *DB) database.VersionLog {
 
 func (v *VersionLogStore) ensure(ctx context.Context, dID string, now time.Time) error {
 	_, err := v.db.conn(ctx).Exec(ctx,
-		`insert into version_logs(d_id, version, deleted, log_len, logs, last_update) values($1,1,0,0,'[]'::jsonb,$2)
+		`insert into version_log(d_id, version, deleted, log_len, logs, last_update) values($1,1,0,0,'[]'::jsonb,$2)
 		 on conflict (d_id) do nothing`, dID, now)
 	return errs.Wrap(err)
 }
@@ -43,7 +43,7 @@ func (v *VersionLogStore) IncrVersion(ctx context.Context, dId string, eIds []st
 		version  uint
 		logsJSON []byte
 	)
-	if err := tx.QueryRow(ctx, `select version, logs from version_logs where d_id=$1 for update`, dId).
+	if err := tx.QueryRow(ctx, `select version, logs from version_log where d_id=$1 for update`, dId).
 		Scan(&version, &logsJSON); err != nil {
 		return errs.Wrap(err)
 	}
@@ -69,7 +69,7 @@ func (v *VersionLogStore) IncrVersion(ctx context.Context, dId string, eIds []st
 	}
 	b, _ := json.Marshal(kept)
 	if _, err := tx.Exec(ctx,
-		`update version_logs set version=$2, logs=$3::jsonb, log_len=$4, last_update=$5 where d_id=$1`,
+		`update version_log set version=$2, logs=$3::jsonb, log_len=$4, last_update=$5 where d_id=$1`,
 		dId, newVersion, string(b), len(kept), now); err != nil {
 		return errs.Wrap(err)
 	}
@@ -83,7 +83,7 @@ func (v *VersionLogStore) load(ctx context.Context, dId string) (*model.VersionL
 		logsJSON []byte
 		lastUpd  time.Time
 	)
-	err := v.db.conn(ctx).QueryRow(ctx, `select version, deleted, logs, last_update from version_logs where d_id=$1`, dId).
+	err := v.db.conn(ctx).QueryRow(ctx, `select version, deleted, logs, last_update from version_log where d_id=$1`, dId).
 		Scan(&version, &deleted, &logsJSON, &lastUpd)
 	if err != nil {
 		return nil, errs.Wrap(err)
@@ -154,11 +154,11 @@ func (v *VersionLogStore) BatchFindChangeLog(ctx context.Context, dIds []string,
 }
 
 func (v *VersionLogStore) DeleteAfterUnchangedLog(ctx context.Context, deadline time.Time) error {
-	_, err := v.db.conn(ctx).Exec(ctx, `delete from version_logs where last_update < $1`, deadline)
+	_, err := v.db.conn(ctx).Exec(ctx, `delete from version_log where last_update < $1`, deadline)
 	return errs.Wrap(err)
 }
 
 func (v *VersionLogStore) Delete(ctx context.Context, dId string) error {
-	_, err := v.db.conn(ctx).Exec(ctx, `delete from version_logs where d_id=$1`, dId)
+	_, err := v.db.conn(ctx).Exec(ctx, `delete from version_log where d_id=$1`, dId)
 	return errs.Wrap(err)
 }

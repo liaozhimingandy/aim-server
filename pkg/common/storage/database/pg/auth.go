@@ -38,7 +38,7 @@ func NewAuthStore(db *DB) *AuthStore { return &AuthStore{db: db} }
 // FindUserIDByAccountID 返回 account_id 对应的 AIM user_id。
 func (s *AuthStore) FindUserIDByAccountID(ctx context.Context, accountID string) (string, error) {
 	var userID string
-	err := s.db.conn(ctx).QueryRow(ctx, `select user_id from users where account_id = $1`, accountID).Scan(&userID)
+	err := s.db.conn(ctx).QueryRow(ctx, `select user_id from app_user where account_id = $1`, accountID).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -48,7 +48,7 @@ func (s *AuthStore) FindUserIDByAccountID(ctx context.Context, accountID string)
 // BindAccountID 把 account_id 绑定到已存在的 AIM 用户（历史用户首次登录时使用）。
 func (s *AuthStore) BindAccountID(ctx context.Context, userID, accountID string) error {
 	tag, err := s.db.conn(ctx).Exec(ctx,
-		`update users set account_id = $2, update_time = now()
+		`update app_user set account_id = $2, update_time = now()
           where user_id = $1 and (account_id is null or account_id = $2)`, userID, accountID)
 	if err != nil {
 		return errs.Wrap(err)
@@ -57,7 +57,7 @@ func (s *AuthStore) BindAccountID(ctx context.Context, userID, accountID string)
 		// 要么用户不存在，要么该账号已被别的 user 绑定。
 		var exists bool
 		if err := s.db.conn(ctx).QueryRow(ctx,
-			`select exists(select 1 from users where user_id = $1)`, userID).Scan(&exists); err != nil {
+			`select exists(select 1 from app_user where user_id = $1)`, userID).Scan(&exists); err != nil {
 			return errs.Wrap(err)
 		}
 		if !exists {
@@ -76,12 +76,12 @@ func (s *AuthStore) CreateUserWithAccount(ctx context.Context, userID, nickname,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx,
-		`insert into users(user_id, nickname, face_url, account_id, create_time, update_time)
+		`insert into app_user(user_id, nickname, face_url, account_id, create_time, update_time)
 		 values($1,$2,$3,$4,now(),now())
 		 on conflict (user_id) do nothing`, userID, nickname, faceURL, accountID); err != nil {
 		return errs.Wrap(err)
 	}
-	if _, err := tx.Exec(ctx, `update users set account_id = $2, update_time = now() where user_id = $1 and account_id is null`,
+	if _, err := tx.Exec(ctx, `update app_user set account_id = $2, update_time = now() where user_id = $1 and account_id is null`,
 		userID, accountID); err != nil {
 		return errs.Wrap(err)
 	}
@@ -94,7 +94,7 @@ func (s *AuthStore) UpdateUserProfile(ctx context.Context, userID, nickname, fac
 		return nil
 	}
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`update users set nickname = coalesce(nullif($2,''), nickname),
+		`update app_user set nickname = coalesce(nullif($2,''), nickname),
 		                   face_url = coalesce(nullif($3,''), face_url),
 		                   update_time = now()
 		  where user_id = $1`, userID, nickname, faceURL)
@@ -103,7 +103,7 @@ func (s *AuthStore) UpdateUserProfile(ctx context.Context, userID, nickname, fac
 
 // TakeUser 读取 AIM 用户基础信息（昵称、头像）。
 func (s *AuthStore) TakeUser(ctx context.Context, userID string) (nickname, faceURL string, err error) {
-	err = s.db.conn(ctx).QueryRow(ctx, `select nickname, face_url from users where user_id = $1`, userID).
+	err = s.db.conn(ctx).QueryRow(ctx, `select nickname, face_url from app_user where user_id = $1`, userID).
 		Scan(&nickname, &faceURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", ErrNotFound
@@ -139,11 +139,11 @@ func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	existing, err := scanDevice(tx.QueryRow(ctx,
-		`select `+deviceColumns+` from devices where device_id = $1 for update`, d.DeviceID))
+		`select `+deviceColumns+` from device where device_id = $1 for update`, d.DeviceID))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		created, err := scanDevice(tx.QueryRow(ctx,
-			`insert into devices(id, user_id, device_id, device_type, device_name, platform, os_version, app_version,
+			`insert into device(id, user_id, device_id, device_type, device_name, platform, os_version, app_version,
 			                     status, first_login_at, last_login_at, last_active_at, created_at, updated_at)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,'active',now(),now(),now(),now(),now())
 			 returning `+deviceColumns,
@@ -161,7 +161,7 @@ func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device
 	}
 	// 同设备重复登录：复用记录，刷新描述信息与登录时间；被撤销过的设备重新登录时恢复为 active。
 	updated, err := scanDevice(tx.QueryRow(ctx,
-		`update devices
+		`update device
 		    set device_type = $2, device_name = $3, platform = $4, os_version = $5, app_version = $6,
 		        status = 'active', last_login_at = now(), last_active_at = now(), updated_at = now()
 		  where device_id = $1
@@ -175,13 +175,13 @@ func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device
 
 // TakeDevice 按 device_id 读设备。
 func (s *AuthStore) TakeDevice(ctx context.Context, deviceID string) (*model.Device, error) {
-	return scanDevice(s.db.conn(ctx).QueryRow(ctx, `select `+deviceColumns+` from devices where device_id = $1`, deviceID))
+	return scanDevice(s.db.conn(ctx).QueryRow(ctx, `select `+deviceColumns+` from device where device_id = $1`, deviceID))
 }
 
 // ListDevices 列出用户全部设备（含已撤销，便于客户端展示“已退出”状态）。
 func (s *AuthStore) ListDevices(ctx context.Context, userID string) ([]*model.Device, error) {
 	rs, err := s.db.conn(ctx).Query(ctx,
-		`select `+deviceColumns+` from devices where user_id = $1 order by last_login_at desc`, userID)
+		`select `+deviceColumns+` from device where user_id = $1 order by last_login_at desc`, userID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -206,7 +206,7 @@ func (s *AuthStore) RevokeDevice(ctx context.Context, userID, deviceID, reason s
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	d, err := scanDevice(tx.QueryRow(ctx,
-		`update devices set status = 'revoked', updated_at = now()
+		`update device set status = 'revoked', updated_at = now()
 		  where device_id = $1 and user_id = $2
 		 returning `+deviceColumns, deviceID, userID))
 	if err != nil {
@@ -214,7 +214,7 @@ func (s *AuthStore) RevokeDevice(ctx context.Context, userID, deviceID, reason s
 	}
 
 	rs, err := tx.Query(ctx,
-		`update auth_sessions set status = 'revoked', revoked_at = $3, revoke_reason = $4
+		`update auth_session set status = 'revoked', revoked_at = $3, revoke_reason = $4
 		  where device_id = $1 and user_id = $2 and status = 'active'
 		 returning id`, deviceID, userID, now, reason)
 	if err != nil {
@@ -235,7 +235,7 @@ func (s *AuthStore) RevokeDevice(ctx context.Context, userID, deviceID, reason s
 	}
 
 	if _, err := tx.Exec(ctx,
-		`update auth_refresh_tokens set revoked_at = $2, revoke_reason = $3
+		`update auth_refresh_token set revoked_at = $2, revoke_reason = $3
 		  where device_id = $1 and user_id = $4 and revoked_at is null`,
 		deviceID, now, reason, userID); err != nil {
 		return nil, nil, errs.Wrap(err)
@@ -245,7 +245,7 @@ func (s *AuthStore) RevokeDevice(ctx context.Context, userID, deviceID, reason s
 
 // TouchDevice 更新最近活跃时间（节流可放在调用方）。
 func (s *AuthStore) TouchDevice(ctx context.Context, deviceID string) error {
-	_, err := s.db.conn(ctx).Exec(ctx, `update devices set last_active_at = now() where device_id = $1`, deviceID)
+	_, err := s.db.conn(ctx).Exec(ctx, `update device set last_active_at = now() where device_id = $1`, deviceID)
 	return errs.Wrap(err)
 }
 
@@ -269,19 +269,19 @@ func scanSession(row pgx.Row) (*model.AuthSession, error) {
 
 func (s *AuthStore) CreateSession(ctx context.Context, v *model.AuthSession) error {
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`insert into auth_sessions(id, user_id, device_id, platform, status, created_at, expires_at)
+		`insert into auth_session(id, user_id, device_id, platform, status, created_at, expires_at)
 		 values($1,$2,$3,$4,'active',now(),$5)`, v.ID, v.UserID, v.DeviceID, v.Platform, v.ExpiresAt)
 	return errs.Wrap(err)
 }
 
 func (s *AuthStore) TakeSession(ctx context.Context, id string) (*model.AuthSession, error) {
-	return scanSession(s.db.conn(ctx).QueryRow(ctx, `select `+sessionColumns+` from auth_sessions where id = $1`, id))
+	return scanSession(s.db.conn(ctx).QueryRow(ctx, `select `+sessionColumns+` from auth_session where id = $1`, id))
 }
 
 // MarkSessionRefreshed 刷新成功后更新会话活跃时间。
 func (s *AuthStore) MarkSessionRefreshed(ctx context.Context, id string, expiresAt time.Time) error {
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`update auth_sessions set last_refresh_at = now(), expires_at = $2
+		`update auth_session set last_refresh_at = now(), expires_at = $2
 		  where id = $1 and status = 'active'`, id, expiresAt)
 	return errs.Wrap(err)
 }
@@ -297,12 +297,12 @@ func (s *AuthStore) RevokeSessions(ctx context.Context, sessionIDs []string, rea
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx,
-		`update auth_sessions set status = 'revoked', revoked_at = $2, revoke_reason = $3
+		`update auth_session set status = 'revoked', revoked_at = $2, revoke_reason = $3
 		  where id = any($1) and status = 'active'`, sessionIDs, now, reason); err != nil {
 		return errs.Wrap(err)
 	}
 	if _, err := tx.Exec(ctx,
-		`update auth_refresh_tokens set revoked_at = $2, revoke_reason = $3
+		`update auth_refresh_token set revoked_at = $2, revoke_reason = $3
 		  where session_id = any($1) and revoked_at is null`, sessionIDs, now, reason); err != nil {
 		return errs.Wrap(err)
 	}
@@ -312,7 +312,7 @@ func (s *AuthStore) RevokeSessions(ctx context.Context, sessionIDs []string, rea
 // ActiveSessionIDsByDevice 返回设备下仍然有效的会话（logout-all 用）。
 func (s *AuthStore) ActiveSessionIDsByDevice(ctx context.Context, userID, deviceID string) ([]string, error) {
 	rs, err := s.db.conn(ctx).Query(ctx,
-		`select id from auth_sessions where user_id = $1 and device_id = $2 and status = 'active'`, userID, deviceID)
+		`select id from auth_session where user_id = $1 and device_id = $2 and status = 'active'`, userID, deviceID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -333,7 +333,7 @@ func (s *AuthStore) ActiveSessionIDsByDevice(ctx context.Context, userID, device
 // CreateRefreshToken 落库一个 Refresh Token 哈希。
 func (s *AuthStore) CreateRefreshToken(ctx context.Context, v *model.RefreshToken) error {
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`insert into auth_refresh_tokens(id, session_id, user_id, device_id, token_hash, issued_at, expires_at)
+		`insert into auth_refresh_token(id, session_id, user_id, device_id, token_hash, issued_at, expires_at)
 		 values($1,$2,$3,$4,$5,now(),$6)`, v.ID, v.SessionID, v.UserID, v.DeviceID, v.TokenHash, v.ExpiresAt)
 	return errs.Wrap(err)
 }
@@ -342,7 +342,7 @@ func (s *AuthStore) CreateRefreshToken(ctx context.Context, v *model.RefreshToke
 // 返回 row 的任何失败都意味着「不存在 / 已用过 / 已撤销 / 已过期」，由调用方做安全处理。
 func (s *AuthStore) ConsumeRefreshToken(ctx context.Context, tokenHash, rotatedTo string) (*model.RefreshToken, error) {
 	row := s.db.conn(ctx).QueryRow(ctx,
-		`update auth_refresh_tokens
+		`update auth_refresh_token
 		    set used_at = now(), rotated_to = $2
 		  where token_hash = $1 and used_at is null and revoked_at is null and expires_at > now()
 		 returning id, session_id, user_id, device_id, token_hash, issued_at, expires_at, used_at, rotated_to,
@@ -359,7 +359,7 @@ func (s *AuthStore) ConsumeRefreshToken(ctx context.Context, tokenHash, rotatedT
 	// 区分「已用过（重放）」与其他失效，便于上层触发安全处理。
 	var used bool
 	if err := s.db.conn(ctx).QueryRow(ctx,
-		`select used_at is not null from auth_refresh_tokens where token_hash = $1`, tokenHash).Scan(&used); err != nil {
+		`select used_at is not null from auth_refresh_token where token_hash = $1`, tokenHash).Scan(&used); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -395,7 +395,7 @@ func (s *AuthStore) CreateQRLogin(ctx context.Context, v *model.QRLogin) error {
 	// device_id 必须一起写入：确认登录时要按它复用/创建 Device，
 	// 漏掉会让每台新设备都落成 device_id 为空的行，无法复用也无法按设备撤销。
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`insert into auth_qr_logins(qr_login_id, ticket, status, poll_secret_hash, device_id, device_type, device_name,
+		`insert into auth_qr_login(qr_login_id, ticket, status, poll_secret_hash, device_id, device_type, device_name,
 		                            platform, os_version, app_version, ip, client_ua, expires_at)
 		 values($1,$2,'WAITING',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 		v.QRLoginID, v.Ticket, v.PollSecretHash, v.DeviceID, v.DeviceType, v.DeviceName, v.Platform, v.OSVersion,
@@ -404,19 +404,19 @@ func (s *AuthStore) CreateQRLogin(ctx context.Context, v *model.QRLogin) error {
 }
 
 func (s *AuthStore) TakeQRLogin(ctx context.Context, qrLoginID string) (*model.QRLogin, error) {
-	return scanQR(s.db.conn(ctx).QueryRow(ctx, `select `+qrColumns+` from auth_qr_logins where qr_login_id = $1`, qrLoginID))
+	return scanQR(s.db.conn(ctx).QueryRow(ctx, `select `+qrColumns+` from auth_qr_login where qr_login_id = $1`, qrLoginID))
 }
 
 // TakeQRLoginByTicket 按二维码里携带的 ticket 查记录（移动端扫码后使用）。
 func (s *AuthStore) TakeQRLoginByTicket(ctx context.Context, ticket string) (*model.QRLogin, error) {
-	return scanQR(s.db.conn(ctx).QueryRow(ctx, `select `+qrColumns+` from auth_qr_logins where ticket = $1`, ticket))
+	return scanQR(s.db.conn(ctx).QueryRow(ctx, `select `+qrColumns+` from auth_qr_login where ticket = $1`, ticket))
 }
 
 // SessionIDByTokenHash 用 Refresh Token 哈希反查会话（重放检测后撤销整个会话）。
 func (s *AuthStore) SessionIDByTokenHash(ctx context.Context, hash string) (string, error) {
 	var sid string
 	err := s.db.conn(ctx).QueryRow(ctx,
-		`select session_id from auth_refresh_tokens where token_hash = $1`, hash).Scan(&sid)
+		`select session_id from auth_refresh_token where token_hash = $1`, hash).Scan(&sid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -426,7 +426,7 @@ func (s *AuthStore) SessionIDByTokenHash(ctx context.Context, hash string) (stri
 // ActiveSessionIDsByUser 返回用户全部有效会话（logout-all 使用）。
 func (s *AuthStore) ActiveSessionIDsByUser(ctx context.Context, userID string) ([]string, error) {
 	rs, err := s.db.conn(ctx).Query(ctx,
-		`select id from auth_sessions where user_id = $1 and status = 'active'`, userID)
+		`select id from auth_session where user_id = $1 and status = 'active'`, userID)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -445,7 +445,7 @@ func (s *AuthStore) ActiveSessionIDsByUser(ctx context.Context, userID string) (
 // MarkQRExpired 把过期但还停在 WAITING/SCANNED 的记录落到 EXPIRED。
 func (s *AuthStore) MarkQRExpired(ctx context.Context) (int64, error) {
 	tag, err := s.db.conn(ctx).Exec(ctx,
-		`update auth_qr_logins set status = 'EXPIRED'
+		`update auth_qr_login set status = 'EXPIRED'
 		  where status in ('WAITING','SCANNED') and expires_at <= now()`)
 	if err != nil {
 		return 0, errs.Wrap(err)
@@ -456,7 +456,7 @@ func (s *AuthStore) MarkQRExpired(ctx context.Context) (int64, error) {
 // MarkQRScanned 移动端扫码：WAITING → SCANNED（不自动登录）。
 func (s *AuthStore) MarkQRScanned(ctx context.Context, qrLoginID, userID string) (*model.QRLogin, error) {
 	v, err := scanQR(s.db.conn(ctx).QueryRow(ctx,
-		`update auth_qr_logins set status = 'SCANNED', user_id = $2, scanned_at = now()
+		`update auth_qr_login set status = 'SCANNED', user_id = $2, scanned_at = now()
 		  where qr_login_id = $1 and status = 'WAITING' and expires_at > now()
 		 returning `+qrColumns, qrLoginID, userID))
 	if errors.Is(err, ErrNotFound) {
@@ -468,7 +468,7 @@ func (s *AuthStore) MarkQRScanned(ctx context.Context, qrLoginID, userID string)
 // MarkQRConfirmed 移动端确认：SCANNED → CONFIRMED，且扫码人必须与确认人一致。
 func (s *AuthStore) MarkQRConfirmed(ctx context.Context, qrLoginID, userID string) (*model.QRLogin, error) {
 	v, err := scanQR(s.db.conn(ctx).QueryRow(ctx,
-		`update auth_qr_logins set status = 'CONFIRMED', confirmed_at = now()
+		`update auth_qr_login set status = 'CONFIRMED', confirmed_at = now()
 		  where qr_login_id = $1 and user_id = $2 and status = 'SCANNED' and expires_at > now()
 		 returning `+qrColumns, qrLoginID, userID))
 	if errors.Is(err, ErrNotFound) {
@@ -480,7 +480,7 @@ func (s *AuthStore) MarkQRConfirmed(ctx context.Context, qrLoginID, userID strin
 // MarkQRRejected / MarkQRCancelled：终态，不允许再被 poll 领取。
 func (s *AuthStore) MarkQRRejected(ctx context.Context, qrLoginID, userID string) (*model.QRLogin, error) {
 	v, err := scanQR(s.db.conn(ctx).QueryRow(ctx,
-		`update auth_qr_logins set status = 'REJECTED', rejected_at = now()
+		`update auth_qr_login set status = 'REJECTED', rejected_at = now()
 		  where qr_login_id = $1 and user_id = $2 and status = 'SCANNED'
 		 returning `+qrColumns, qrLoginID, userID))
 	if errors.Is(err, ErrNotFound) {
@@ -491,7 +491,7 @@ func (s *AuthStore) MarkQRRejected(ctx context.Context, qrLoginID, userID string
 
 func (s *AuthStore) MarkQRCancelled(ctx context.Context, qrLoginID string) (*model.QRLogin, error) {
 	v, err := scanQR(s.db.conn(ctx).QueryRow(ctx,
-		`update auth_qr_logins set status = 'CANCELLED', cancelled_at = now()
+		`update auth_qr_login set status = 'CANCELLED', cancelled_at = now()
 		  where qr_login_id = $1 and status in ('WAITING','SCANNED')
 		 returning `+qrColumns, qrLoginID))
 	if errors.Is(err, ErrNotFound) {
@@ -503,7 +503,7 @@ func (s *AuthStore) MarkQRCancelled(ctx context.Context, qrLoginID string) (*mod
 // ClaimQRLogin 把 CONFIRMED 一次性推进到 COMPLETED 并写入会话，保证 Token 只能领取一次。
 func (s *AuthStore) ClaimQRLogin(ctx context.Context, qrLoginID, sessionID string) (*model.QRLogin, error) {
 	v, err := scanQR(s.db.conn(ctx).QueryRow(ctx,
-		`update auth_qr_logins set status = 'COMPLETED', completed_at = now(), claimed_at = now(), session_id = $2
+		`update auth_qr_login set status = 'COMPLETED', completed_at = now(), claimed_at = now(), session_id = $2
 		  where qr_login_id = $1 and status = 'CONFIRMED' and claimed_at is null
 		 returning `+qrColumns, qrLoginID, sessionID))
 	if errors.Is(err, ErrNotFound) {

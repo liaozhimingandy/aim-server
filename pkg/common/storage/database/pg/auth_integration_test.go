@@ -114,7 +114,7 @@ func TestAuthStoreAccountMapping(t *testing.T) {
 	}
 	// 历史用户（account_id 为 NULL）首次登录时补绑一次；补绑后不能再改绑到别的账号。
 	if _, err := db.Pool.Exec(ctx,
-		`insert into users(user_id, nickname, account_id) values('u_it_legacy','Legacy',null)`); err != nil {
+		`insert into app_user(user_id, nickname, account_id) values('u_it_legacy','Legacy',null)`); err != nil {
 		t.Fatalf("seed legacy user: %v", err)
 	}
 	if err := store.BindAccountID(ctx, "u_it_legacy", "logto-sub-legacy"); err != nil {

@@ -99,7 +99,7 @@ func (s *Service) markRoomCleanupDone(ctx context.Context, callID string, kind i
 		log.ZWarn(ctx, "mark rtc room cleanup done failed", err, "callID", callID)
 	}
 	if kind == callKindGroup {
-		if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_calls SET room_cleaned = true WHERE call_id = $1`, callID); err != nil {
+		if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_call SET room_cleaned = true WHERE call_id = $1`, callID); err != nil {
 			log.ZWarn(ctx, "mark group call room cleaned failed", err, "callID", callID)
 		}
 	}
@@ -146,7 +146,7 @@ func (s *Service) processRoomCleanup(ctx context.Context, callID string) {
 			return
 		}
 		if kind == callKindGroup {
-			if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_calls SET room_cleaned = true WHERE call_id = $1`, callID); err != nil {
+			if _, err := s.db.Pool.Exec(ctx, `UPDATE rtc_group_call SET room_cleaned = true WHERE call_id = $1`, callID); err != nil {
 				log.ZWarn(ctx, "update group room_cleaned failed", err, "callID", callID)
 			}
 		}
@@ -199,7 +199,7 @@ func (s *Service) sweepRoomCleanup(ctx context.Context) {
 	_, _ = s.db.Pool.Exec(ctx, `
 		INSERT INTO rtc_room_cleanup (call_id, call_kind, room_name, status, created_at, updated_at)
 		SELECT call_id, $1, room_name, $2, $3, $3
-		  FROM rtc_group_calls
+		  FROM rtc_group_call
 		 WHERE state = $4 AND room_cleaned = false AND end_time > 0
 		ON CONFLICT (call_id) DO NOTHING`, callKindGroup, cleanupStatusPending, now, GroupCallStateEnded)
 

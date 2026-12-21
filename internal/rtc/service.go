@@ -250,7 +250,7 @@ func (s *Service) FailExpired(ctx context.Context, timeoutMS int64) error {
 	}
 	now := time.Now().UnixMilli()
 	rows, err := s.db.Pool.Query(ctx, `
-		UPDATE rtc_calls
+		UPDATE rtc_call
 		   SET state = $1, end_reason = 'timeout', update_time = $2, end_time = $2,
 		       msg_status = CASE WHEN msg_status = 0 THEN $6 ELSE msg_status END
 		 WHERE state IN ($3, $4) AND create_time < $5
@@ -339,7 +339,7 @@ func (s *Service) StartCall(ctx context.Context, callerID, calleeID string, call
 	for _, userID := range users {
 		var count int
 		if err := tx.QueryRow(ctx, `
-			SELECT count(1) FROM rtc_calls
+			SELECT count(1) FROM rtc_call
 			 WHERE state IN ($1,$2,$3) AND (caller_id = $4 OR callee_id = $4)`,
 			StateInitiating, StateRinging, StateConnected, userID).Scan(&count); err != nil {
 			return nil, err
@@ -349,7 +349,7 @@ func (s *Service) StartCall(ctx context.Context, callerID, calleeID string, call
 		}
 	}
 	if _, err = tx.Exec(ctx, `
-		INSERT INTO rtc_calls (call_id, room_name, call_type, caller_id, callee_id, caller_device,
+		INSERT INTO rtc_call (call_id, room_name, call_type, caller_id, callee_id, caller_device,
 		                       state, create_time, update_time)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)`,
 		call.CallID, call.RoomName, call.CallType, call.CallerID, call.CalleeID,
@@ -375,7 +375,7 @@ func (s *Service) roomName(callID string) string {
 func (s *Service) hasActiveCall(ctx context.Context, userID string) (bool, error) {
 	var count int
 	err := s.db.Pool.QueryRow(ctx, `
-		SELECT count(1) FROM rtc_calls
+		SELECT count(1) FROM rtc_call
 		 WHERE state IN ($1,$2,$3) AND (caller_id = $4 OR callee_id = $4)`,
 		StateInitiating, StateRinging, StateConnected, userID).Scan(&count)
 	if err != nil {
@@ -394,7 +394,7 @@ const callColumns = `call_id, room_name, call_type, caller_id, callee_id, caller
 	state, end_reason, create_time, update_time, answered_time, end_time`
 
 func getCallFrom(ctx context.Context, q rowQuerier, callID string) (*Call, error) {
-	return scanCall(q.QueryRow(ctx, `SELECT `+callColumns+` FROM rtc_calls WHERE call_id = $1`, callID))
+	return scanCall(q.QueryRow(ctx, `SELECT `+callColumns+` FROM rtc_call WHERE call_id = $1`, callID))
 }
 
 // GetCall 读取一条通话。
@@ -457,7 +457,7 @@ func (s *Service) AcceptCall(ctx context.Context, callID, userID, deviceID strin
 
 	now := time.Now().UnixMilli()
 	tag, err := tx.Exec(ctx, `
-		UPDATE rtc_calls
+		UPDATE rtc_call
 		   SET state = $1, answered_time = $2, callee_device = $3, update_time = $2
 		 WHERE call_id = $4 AND state = ANY($5::smallint[])`,
 		StateConnected, now, deviceID, callID,
@@ -649,7 +649,7 @@ func (s *Service) transit(ctx context.Context, callID, userID, action, deviceID 
 	// 之前统一用 (initiating, ringing, connected)，会让「取消/拒绝」在
 	// 被叫恰好接听的瞬间把已 connected 的通话改成 cancelled，媒体还在但业务已结束。
 	tag, err := s.db.Pool.Exec(ctx, `
-		UPDATE rtc_calls
+		UPDATE rtc_call
 		   SET state = $1,
 		       end_reason = $2,
 		       answered_time = CASE WHEN $3::bigint > 0 THEN $3::bigint ELSE answered_time END,
@@ -721,7 +721,7 @@ func (s *Service) ListIncoming(ctx context.Context, userID string) ([]*Call, err
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT call_id, room_name, call_type, caller_id, callee_id, caller_device, callee_device,
 		       state, end_reason, create_time, update_time, answered_time, end_time
-		  FROM rtc_calls
+		  FROM rtc_call
 		 WHERE callee_id = $1 AND state IN ($2,$3)
 		 ORDER BY create_time DESC LIMIT 20`,
 		userID, StateInitiating, StateRinging)
