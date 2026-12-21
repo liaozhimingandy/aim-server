@@ -392,11 +392,13 @@ func scanQR(row pgx.Row) (*model.QRLogin, error) {
 }
 
 func (s *AuthStore) CreateQRLogin(ctx context.Context, v *model.QRLogin) error {
+	// device_id 必须一起写入：确认登录时要按它复用/创建 Device，
+	// 漏掉会让每台新设备都落成 device_id 为空的行，无法复用也无法按设备撤销。
 	_, err := s.db.conn(ctx).Exec(ctx,
-		`insert into auth_qr_logins(qr_login_id, ticket, status, poll_secret_hash, device_type, device_name,
+		`insert into auth_qr_logins(qr_login_id, ticket, status, poll_secret_hash, device_id, device_type, device_name,
 		                            platform, os_version, app_version, ip, client_ua, expires_at)
-		 values($1,$2,'WAITING',$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		v.QRLoginID, v.Ticket, v.PollSecretHash, v.DeviceType, v.DeviceName, v.Platform, v.OSVersion,
+		 values($1,$2,'WAITING',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		v.QRLoginID, v.Ticket, v.PollSecretHash, v.DeviceID, v.DeviceType, v.DeviceName, v.Platform, v.OSVersion,
 		v.AppVersion, v.IP, v.ClientUA, v.ExpiresAt)
 	return errs.Wrap(err)
 }
