@@ -5,12 +5,10 @@ name: aim-server
 services:
   aim-server:
     image: ${AIM_SERVER_IMAGE:-registry.cn-hangzhou.aliyuncs.com/aim/aim-server:main}
-    container_name: ${AIM_SERVER_CONTAINER_NAME:-aim-server}
+    container_name: ${AIM_SERVER_CONTAINER_NAME:-prod-aim-server-api-01}
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
-    working_dir: /aim-server
-    # 镜像默认 ENTRYPOINT 已经是配置渲染脚本，这里不再覆盖或挂载。
 
     environment:
       TZ: ${TZ:-Asia/Shanghai}
@@ -72,17 +70,15 @@ services:
       # AIM 自身
       SHARE_SECRET: ${SHARE_SECRET:?请在 .env 中设置 SHARE_SECRET}
       IM_ADMIN_USER_ID: ${IM_ADMIN_USER_ID:-imAdmin}
+      # 二维码/邀请链接前缀，例如 https://im.alsoapp.com
+      AIM_QR_BASE_URL: ${AIM_QR_BASE_URL:-https://aim.alsoapp.com}
 
       # 日志
       LOG_LEVEL: ${LOG_LEVEL:-6}
       LOG_JSON: ${LOG_JSON:-false}
 
     ports:
-      - "${AIM_API_BIND_ADDR:-0.0.0.0}:${AIM_API_PORT:-10002}:10002"
-      - "${AIM_WS_BIND_ADDR:-0.0.0.0}:${AIM_WS_PORT:-10001}:10001"
-
-    volumes:
-      - ./logs:/aim-server/logs
+      - "10001-10002:10001-10002"
 
     # 依赖服务与 AIM 在同一台宿主机时使用 host.docker.internal；
     # 在其他机器时，请把 .env 中的地址改成对应 IP/域名。

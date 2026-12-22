@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"aim/aim-server/pkg/common/storage/cache"
@@ -40,9 +41,15 @@ func (o Options) maxGroupMembers() int {
 
 // OptionsFromEnv 从环境变量补齐 QR 服务的可选配置。
 // 显式传入的非零 Options 优先，环境变量仅作为缺省值。
+// 邀请链接前缀优先读取 AIM_QR_BASE_URL，同时兼容 AIMENV_ 前缀约定。
 func OptionsFromEnv(opts Options) Options {
 	if opts.BaseURL == "" {
-		opts.BaseURL = os.Getenv("AIM_QR_BASE_URL")
+		for _, key := range []string{"AIM_QR_BASE_URL", "AIMENV_AIM_QR_BASE_URL"} {
+			if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+				opts.BaseURL = v
+				break
+			}
+		}
 	}
 	if opts.MaxGroupMembers <= 0 {
 		if raw := os.Getenv("AIM_QR_MAX_GROUP_MEMBERS"); raw != "" {
