@@ -17,7 +17,7 @@ name: AIM Server Image Publish
 on:
   push:
     branches: [main, develop]
-    tags: ["**"]
+    tags: ["v*"]
   workflow_call:
     inputs:
       tag:
@@ -45,8 +45,75 @@ env:
   PLATFORMS: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
 
 jobs:
+  # A single git push commonly updates branch and tag together, which makes
+  # GitHub emit one workflow event per updated ref. Decide a priority
+  # (release tag v* > main > develop) and only let the highest-priority event
+  # run the image build. Branch events wait briefly so a tag pushed in the
+  # same batch is visible before deciding.
+  gate:
+    name: resolve-trigger-priority
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Decide whether this push should build
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          EVENT: ${{ github.event_name }}
+          DEBOUNCE_SECONDS: '20'
+        run: |
+          set -euo pipefail
+          allow() {
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "BUILD: $1"
+          }
+          skip() {
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "SKIP: $1"
+          }
+          if [ "$EVENT" != "push" ]; then
+            allow "non-push event ($EVENT)"
+            exit 0
+          fi
+          if [ "$REF_TYPE" = "tag" ]; then
+            allow "release tag $REF has the highest priority"
+            exit 0
+          fi
+
+          sleep "$DEBOUNCE_SECONDS"
+          origin_url="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+
+          tags="$(git ls-remote --tags "$origin_url" 'refs/tags/v*' 'refs/tags/v*^{}' || true)"
+          if printf '%s\n' "$tags" | awk '{print $1}' | grep -Fxq "$SHA"; then
+            skip "v* tag points to commit $SHA; tag build takes priority over $REF"
+            exit 0
+          fi
+
+          if [ "$REF" = "refs/heads/develop" ]; then
+            work="$(mktemp -d)"
+            trap 'rm -rf "$work"' EXIT
+            git -C "$work" init -q
+            git -C "$work" remote add origin "$origin_url"
+            if git -C "$work" fetch -q --no-tags --filter=blob:none origin refs/heads/main; then
+              if git -C "$work" merge-base --is-ancestor "$SHA" FETCH_HEAD; then
+                skip "commit $SHA is already on main; main build takes priority over develop"
+                exit 0
+              fi
+            fi
+          fi
+
+          allow "no higher-priority ref for commit $SHA"
+
   build:
     name: build-image
+    needs: [ gate ]
+    if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Only the single-value gate crosses the job boundary; everything else is
