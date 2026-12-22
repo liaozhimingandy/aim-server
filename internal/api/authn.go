@@ -11,8 +11,8 @@ import (
 	"aim/aim-server/pkg/auth/service"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/cache"
-	redisCache "aim/aim-server/pkg/common/storage/cache/redis"
 	"aim/aim-server/pkg/common/storage/cache/cachekey"
+	redisCache "aim/aim-server/pkg/common/storage/cache/redis"
 	"aim/aim-server/pkg/common/storage/database/pg"
 	"github.com/aim-im/aim-protocol/msggateway"
 	"github.com/aim-im/aim-tools/apiresp"
@@ -132,6 +132,7 @@ func NewAuthnApi(ctx context.Context, cfg *Config, client discovery.SvcDiscovery
 			AutoProvision:       authCfg.AutoProvision,
 		},
 	)
+	attachDeviceNotifier(ctx, svc, cfg, client)
 	return &AuthnApi{svc: svc, tokens: signer}, nil
 }
 
@@ -574,4 +575,65 @@ func (a *AuthnApi) LogoutAll(c *gin.Context) {
 		return
 	}
 	apiresp.GinSuccess(c, logoutAllResp{RevokedSessions: n})
+}
+
+// LogoutOtherDevices POST /auth/devices/revoke-others
+// 保留当前手机登录态，下线该账号在其它端（Web/其它手机）的全部会话。
+func (a *AuthnApi) LogoutOtherDevices(c *gin.Context) {
+	claims := claimsOf(c)
+	if claims == nil {
+		apiresp.GinError(c, servererrs.ErrTokenInvalid.Wrap())
+		return
+	}
+	n, err := a.svc.LogoutOtherDevices(c, claims.UserID, claims.DeviceID)
+	if err != nil {
+		apiresp.GinError(c, err)
+		return
+	}
+	apiresp.GinSuccess(c, gin.H{"revoked_devices": n})
+}
+
+type settingsPayload struct {
+	Values map[string]any `json:"values"`
+}
+
+// GetSettings GET /auth/settings
+// 读取当前用户保存在 im_user.ex.settings 中的多端同步配置；未写入过时返回空 values。
+func (a *AuthnApi) GetSettings(c *gin.Context) {
+	claims := claimsOf(c)
+	if claims == nil {
+		apiresp.GinError(c, servererrs.ErrTokenInvalid.Wrap())
+		return
+	}
+	doc, err := a.svc.GetUserSettings(c, claims.UserID)
+	if err != nil {
+		apiresp.GinError(c, mapAuthnErr(err))
+		return
+	}
+	apiresp.GinSuccess(c, doc)
+}
+
+// UpdateSettings POST /auth/settings
+// 保存当前用户的多端同步配置到 im_user.ex.settings，返回服务端更新时间。
+func (a *AuthnApi) UpdateSettings(c *gin.Context) {
+	claims := claimsOf(c)
+	if claims == nil {
+		apiresp.GinError(c, servererrs.ErrTokenInvalid.Wrap())
+		return
+	}
+	var req settingsPayload
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apiresp.GinError(c, errs.ErrArgs.WrapMsg("invalid settings body: "+err.Error()))
+		return
+	}
+	doc, err := a.svc.SaveUserSettings(c, claims.UserID, req.Values)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidSettings) {
+			apiresp.GinError(c, errs.ErrArgs.WrapMsg("invalid settings payload"))
+			return
+		}
+		apiresp.GinError(c, mapAuthnErr(err))
+		return
+	}
+	apiresp.GinSuccess(c, doc)
 }

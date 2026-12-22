@@ -216,28 +216,22 @@ func (s *Service) PollQR(ctx context.Context, qrLoginID, pollSecret string) (*QR
 // claimQR 把 CONFIRMED 推进到 COMPLETED 并下发令牌。
 func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResult, error) {
 	// 先建/复用 web|desktop 设备，再抢占 Redis 状态，最后落库（顺序保证失败时不会重复发令牌）。
-	device, err := s.store.TakeDevice(ctx, rec.DeviceID)
-	if err != nil && !errors.Is(err, model.ErrNotFound) {
-		return nil, err
-	}
-	if device == nil {
-		device, err = s.store.UpsertDevice(ctx, newID(), &model.Device{
-			UserID:     rec.UserID,
-			DeviceID:   rec.DeviceID,
-			DeviceType: rec.DeviceType,
-			DeviceName: rec.DeviceName,
-			Platform:   rec.Platform,
-			OSVersion:  rec.OSVersion,
-			AppVersion: rec.AppVersion,
-		})
-		if err != nil {
-			if errors.Is(err, model.ErrDeviceBoundToOtherUser) {
-				return nil, ErrDeviceBound
-			}
-			return nil, err
+	// 注意：被用户剔除过的 Web 设备下一次扫码仍需复用同一条记录并恢复 active，
+	// 所以这里统一走 UpsertDevice，而不是 TakeDevice 命中后跳过更新。
+	device, err := s.store.UpsertDevice(ctx, newID(), &model.Device{
+		UserID:     rec.UserID,
+		DeviceID:   rec.DeviceID,
+		DeviceType: rec.DeviceType,
+		DeviceName: rec.DeviceName,
+		Platform:   rec.Platform,
+		OSVersion:  rec.OSVersion,
+		AppVersion: rec.AppVersion,
+	})
+	if err != nil {
+		if errors.Is(err, model.ErrDeviceBoundToOtherUser) {
+			return nil, ErrDeviceBound
 		}
-	} else if device.UserID != rec.UserID {
-		return nil, ErrDeviceBound
+		return nil, err
 	}
 
 	sessionID := newID()
@@ -248,8 +242,8 @@ func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResul
 		}
 		return nil, err
 	}
-	// 同一种设备端（如 Web）只允许一个登录端：新 Web 登录成功时踢掉旧的 Web 登录。
-	if err := s.enforceSingleDeviceLogin(ctx, rec.UserID, device.DeviceID, rec.DeviceType); err != nil {
+	// 同一登录分组（移动端/Web/桌面端）只允许一个登录端：新 Web/桌面端登录时踢掉旧的同组端。
+	if err := s.enforceSingleDeviceLogin(ctx, rec.UserID, device); err != nil {
 		return nil, err
 	}
 	pair, err := s.issueSessionFixed(ctx, rec.UserID, device, sessionID)
@@ -259,6 +253,8 @@ func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResul
 	nickname, faceURL, _ := s.store.TakeUser(ctx, rec.UserID)
 	pair.Nickname, pair.FaceURL = nickname, faceURL
 	log.CInfo(ctx, "qr login completed", "userID", rec.UserID, "deviceID", claimed.DeviceID, "status", claimed.Status)
+	// 网页端登录完成后立即通知同账号的移动端（微信式「网页端已登录」提示 + 可退出该端）。
+	s.notifyDeviceEvent(rec.UserID, "login", device)
 	return &QRPollResult{
 		Status: claimed.Status,
 		Login:  &LoginResult{TokenPair: *pair, Platform: rec.DeviceType},
@@ -277,7 +273,7 @@ func (s *Service) issueSessionFixed(ctx context.Context, userID string, device *
 	}); err != nil {
 		return nil, err
 	}
-	return s.mint(ctx, userID, device.DeviceID, sessionID, s.platformID(device.DeviceType))
+	return s.mint(ctx, userID, device.DeviceID, sessionID, s.platformIDForDevice(device))
 }
 
 // CancelQR 取消扫码登录（浏览器关闭页面时调用）。

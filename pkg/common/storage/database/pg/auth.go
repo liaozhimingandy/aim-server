@@ -2,7 +2,9 @@ package pg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"aim/aim-server/pkg/common/storage/model"
@@ -109,6 +111,95 @@ func (s *AuthStore) TakeUser(ctx context.Context, userID string) (nickname, face
 		return "", "", ErrNotFound
 	}
 	return nickname, faceURL, errs.Wrap(err)
+}
+
+// TakeUserSettings 从 im_user.ex 的 settings 命名空间读取多端同步配置；未配置时返回空文档。
+func (s *AuthStore) TakeUserSettings(ctx context.Context, userID string) (*model.UserSettings, error) {
+	var raw string
+	err := s.db.conn(ctx).QueryRow(ctx, `select coalesce(ex, '') from im_user where user_id = $1`, userID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	return extractUserSettings(raw), nil
+}
+
+// SaveUserSettings 把多端同步配置合并写回 im_user.ex（同一事务加行锁），保留 ex 中其它字段。
+func (s *AuthStore) SaveUserSettings(ctx context.Context, userID string, values map[string]any, updatedAt int64) (*model.UserSettings, error) {
+	if values == nil {
+		values = map[string]any{}
+	}
+	doc := &model.UserSettings{Version: 1, UpdatedAt: updatedAt, Values: values}
+	tx, err := s.db.begin(ctx)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var raw string
+	err = tx.QueryRow(ctx, `select coalesce(ex, '') from im_user where user_id = $1 for update`, userID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	root := make(map[string]json.RawMessage)
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" {
+		if uerr := json.Unmarshal([]byte(trimmed), &root); uerr != nil || root == nil {
+			// 兼容历史纯文本 ex：不丢弃原值，包到 legacy 字段里。
+			root = make(map[string]json.RawMessage)
+			if legacy, merr := json.Marshal(trimmed); merr == nil {
+				root["legacy"] = legacy
+			}
+		}
+	}
+	settingsRaw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	root["settings"] = settingsRaw
+	nextEx, err := json.Marshal(root)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	if _, err := tx.Exec(ctx, `update im_user set ex = $2, update_time = now() where user_id = $1`, userID, string(nextEx)); err != nil {
+		return nil, errs.Wrap(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, errs.Wrap(err)
+	}
+	return doc, nil
+}
+
+func extractUserSettings(raw string) *model.UserSettings {
+	out := &model.UserSettings{Version: 1, Values: map[string]any{}}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+		return out
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &root); err != nil {
+		return out
+	}
+	section, ok := root["settings"]
+	if !ok {
+		return out
+	}
+	var doc model.UserSettings
+	if err := json.Unmarshal(section, &doc); err != nil {
+		return out
+	}
+	if doc.Version <= 0 {
+		doc.Version = 1
+	}
+	if doc.Values == nil {
+		doc.Values = map[string]any{}
+	}
+	return &doc
 }
 
 // ---------------------------------------------------------------- devices ---

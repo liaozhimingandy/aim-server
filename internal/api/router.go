@@ -241,9 +241,12 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		authed.POST("/qr/scan", authn.QRScan)
 		authed.POST("/qr/confirm", authn.QRConfirm)
 		authed.GET("/devices", authn.Devices)
+		authed.POST("/devices/revoke-others", authn.LogoutOtherDevices)
 		authed.POST("/devices/:device_id/revoke", authn.RevokeDevice)
 		authed.POST("/logout", authn.Logout)
 		authed.POST("/logout-all", authn.LogoutAll)
+		authed.GET("/settings", authn.GetSettings)
+		authed.POST("/settings", authn.UpdateSettings)
 	}
 
 	// QR 邀请凭证模块：通过独立 aim-rpc-qr 进程提供的 gRPC 接口处理。

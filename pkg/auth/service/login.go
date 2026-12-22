@@ -53,8 +53,8 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 		}
 		return nil, err
 	}
-	// 同一设备端类型只允许保留一个登录端：踢掉该用户旧的同类型设备/旧会话。
-	if err := s.enforceSingleDeviceLogin(ctx, userID, device.DeviceID, in.DeviceType); err != nil {
+	// 移动端（android/ios）合计只允许保留一台登录端：踢掉该用户旧的移动端设备/旧会话。
+	if err := s.enforceSingleDeviceLogin(ctx, userID, device); err != nil {
 		return nil, err
 	}
 
@@ -80,7 +80,7 @@ func (s *Service) issueSession(ctx context.Context, userID string, device *model
 	}); err != nil {
 		return nil, err
 	}
-	return s.mint(ctx, userID, device.DeviceID, sessionID, s.platformID(deviceType))
+	return s.mint(ctx, userID, device.DeviceID, sessionID, s.platformIDForDevice(device))
 }
 
 // mint 签发 Access + Refresh，并把 Access 写入既有 Redis 白名单。
@@ -176,7 +176,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken, deviceID string) (*
 		return nil, ErrDeviceRevoked
 	}
 
-	platformID := s.platformID(device.DeviceType)
+	platformID := s.platformIDForDevice(device)
 	access, accessExp, err := s.tokens.IssueAccess(rec.UserID, platformID, rec.DeviceID, rec.SessionID)
 	if err != nil {
 		return nil, err

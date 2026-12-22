@@ -19,6 +19,7 @@ type fakeStore struct {
 	mu         sync.Mutex
 	users      map[string]string // accountID -> userID
 	profiles   map[string][2]string
+	settings   map[string]*model.UserSettings
 	devices    map[string]*model.Device
 	sessions   map[string]*model.AuthSession
 	refresh    map[string]*model.RefreshToken // hash -> record
@@ -31,6 +32,7 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{
 		users:      map[string]string{},
 		profiles:   map[string][2]string{},
+		settings:   map[string]*model.UserSettings{},
 		devices:    map[string]*model.Device{},
 		sessions:   map[string]*model.AuthSession{},
 		refresh:    map[string]*model.RefreshToken{},
@@ -81,6 +83,32 @@ func (f *fakeStore) TakeUser(_ context.Context, userID string) (string, string, 
 		return "", "", model.ErrNotFound
 	}
 	return p[0], p[1], nil
+}
+
+func (f *fakeStore) TakeUserSettings(_ context.Context, userID string) (*model.UserSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	doc, ok := f.settings[userID]
+	if !ok {
+		return &model.UserSettings{Version: 1, Values: map[string]any{}}, nil
+	}
+	cp := &model.UserSettings{Version: doc.Version, UpdatedAt: doc.UpdatedAt, Values: map[string]any{}}
+	for k, v := range doc.Values {
+		cp.Values[k] = v
+	}
+	return cp, nil
+}
+
+func (f *fakeStore) SaveUserSettings(_ context.Context, userID string, values map[string]any, updatedAt int64) (*model.UserSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := map[string]any{}
+	for k, v := range values {
+		cp[k] = v
+	}
+	doc := &model.UserSettings{Version: 1, UpdatedAt: updatedAt, Values: cp}
+	f.settings[userID] = doc
+	return doc, nil
 }
 
 func (f *fakeStore) UpsertDevice(_ context.Context, id string, d *model.Device) (*model.Device, error) {
@@ -457,6 +485,39 @@ func webInput(deviceID string) DeviceInput {
 	}
 }
 
+func desktopInput(deviceID, platform string) DeviceInput {
+	if platform == "" {
+		platform = "windows"
+	}
+	return DeviceInput{
+		DeviceID:   deviceID,
+		DeviceType: model.DeviceTypeDesktop,
+		DeviceName: "AIM Desktop",
+		Platform:   platform,
+	}
+}
+
+// qrLoginWithInput 走完整扫码流程，签发指定 Web/Desktop 设备类型的登录令牌。
+func qrLoginWithInput(t *testing.T, svc *Service, userID string, in DeviceInput) *LoginResult {
+	t.Helper()
+	ctx := context.Background()
+	qr, err := svc.CreateQR(ctx, in, "127.0.0.1", "UA")
+	if err != nil {
+		t.Fatalf("create qr %s: %v", in.DeviceID, err)
+	}
+	if _, err := svc.ScanQR(ctx, userID, qr.QRCode); err != nil {
+		t.Fatalf("scan %s: %v", in.DeviceID, err)
+	}
+	if _, err := svc.ConfirmQR(ctx, userID, qr.QRLoginID, true); err != nil {
+		t.Fatalf("confirm %s: %v", in.DeviceID, err)
+	}
+	done, err := svc.PollQR(ctx, qr.QRLoginID, qr.PollSecret)
+	if err != nil || done.Login == nil {
+		t.Fatalf("poll %s: done=%+v err=%v", in.DeviceID, done, err)
+	}
+	return done.Login
+}
+
 func TestExchangeLogtoCreatesUserAndDevice(t *testing.T) {
 	svc, store, _, _, reg := newTestService(t, &stubLogto{sub: "logto-sub-1"})
 	res, err := svc.ExchangeLogto(context.Background(), "logto-token", mobileInput("device-abcdefgh"))
@@ -789,6 +850,14 @@ func TestDevicesAndRevoke(t *testing.T) {
 	if current != 1 {
 		t.Fatalf("current devices = %d, want 1", current)
 	}
+	// 移动端只允许一台：后登录的 iOS 已顶掉 Android，旧移动端会话被撤销且按 Android 平台踢线。
+	if !rev.ids[a.SessionID] {
+		t.Fatal("old mobile session must be revoked when another mobile device logs in")
+	}
+	if len(kick.platforms) != 1 || kick.platforms[0] != androidPlatformID {
+		t.Fatalf("kicked platforms after ios login = %v, want [%d]", kick.platforms, androidPlatformID)
+	}
+	kick.platforms = nil
 	if err := svc.RevokeDevice(context.Background(), a.UserID, b.DeviceID, "test"); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
@@ -828,7 +897,6 @@ func TestLogoutAndLogoutAll(t *testing.T) {
 		t.Fatal("logout-all must blacklist every session")
 	}
 }
-
 
 func TestSingleLoginPerDeviceTypeForWebQr(t *testing.T) {
 	svc, store, rev, kick, _ := newTestService(t, &stubLogto{sub: "logto-sub-1"})
@@ -912,5 +980,86 @@ func TestSingleLoginPerDeviceTypeForMobileRelogin(t *testing.T) {
 	}
 	if !rev.ids[second.SessionID] || rev.ids[third.SessionID] {
 		t.Fatal("same-device relogin must revoke previous session only")
+	}
+}
+
+func TestSingleLoginGroupsMobileWebDesktop(t *testing.T) {
+	svc, store, rev, kick, _ := newTestService(t, &stubLogto{sub: "logto-sub-1"})
+	ctx := context.Background()
+
+	// 三个分组各登录一台：移动端 Android、Web、Windows 桌面端，应同时在线。
+	android, err := svc.ExchangeLogto(ctx, "t", mobileInput("device-android01"))
+	if err != nil {
+		t.Fatalf("android login: %v", err)
+	}
+	web := qrLoginWithInput(t, svc, android.UserID, webInput("web-device-0001"))
+	desktopWin := qrLoginWithInput(t, svc, android.UserID, desktopInput("desktop-device-0001", "windows"))
+	activeCount := 0
+	for _, d := range store.devices {
+		if d.Status == model.DeviceStatusActive {
+			activeCount++
+		}
+	}
+	if activeCount != 3 {
+		t.Fatalf("active devices = %d, want 3 (mobile + web + desktop)", activeCount)
+	}
+
+	// 移动端跨平台互斥：iOS 登录必须顶掉 Android，且不能影响 Web/桌面端。
+	kick.platforms = nil
+	iosRes, err := svc.ExchangeLogto(ctx, "t", DeviceInput{
+		DeviceID: "device-ios00001", DeviceType: model.DeviceTypeIOS, DeviceName: "iPhone", Platform: "ios",
+	})
+	if err != nil {
+		t.Fatalf("ios login: %v", err)
+	}
+	if d, _ := store.TakeDevice(ctx, android.DeviceID); d.Status != model.DeviceStatusRevoked {
+		t.Fatalf("old android status = %s, want revoked", d.Status)
+	}
+	if !rev.ids[android.SessionID] || rev.ids[iosRes.SessionID] {
+		t.Fatal("ios login must revoke previous mobile session only")
+	}
+	if len(kick.platforms) != 1 || kick.platforms[0] != androidPlatformID {
+		t.Fatalf("kicked platforms after ios login = %v, want [%d]", kick.platforms, androidPlatformID)
+	}
+	if d, _ := store.TakeDevice(ctx, web.DeviceID); d.Status != model.DeviceStatusActive {
+		t.Fatal("ios login must not revoke web device")
+	}
+	if d, _ := store.TakeDevice(ctx, desktopWin.DeviceID); d.Status != model.DeviceStatusActive {
+		t.Fatal("ios login must not revoke desktop device")
+	}
+
+	// 桌面端只允许一台：macOS 登录顶掉 Windows 桌面端，并按 Windows 平台号踢线。
+	kick.platforms = nil
+	desktopMac := qrLoginWithInput(t, svc, android.UserID, desktopInput("desktop-device-0002", "macos"))
+	if d, _ := store.TakeDevice(ctx, desktopWin.DeviceID); d.Status != model.DeviceStatusRevoked {
+		t.Fatalf("old desktop status = %s, want revoked", d.Status)
+	}
+	if !rev.ids[desktopWin.SessionID] || rev.ids[desktopMac.SessionID] {
+		t.Fatal("new desktop login must revoke previous desktop session only")
+	}
+	if len(kick.platforms) != 1 || kick.platforms[0] != desktopPlatformID {
+		t.Fatalf("kicked platforms after mac desktop login = %v, want [%d]", kick.platforms, desktopPlatformID)
+	}
+
+	// Linux 桌面端登录顶掉 macOS 桌面端，踢线平台号应识别为 OSX。
+	kick.platforms = nil
+	desktopLinux := qrLoginWithInput(t, svc, android.UserID, desktopInput("desktop-device-0003", "linux"))
+	if d, _ := store.TakeDevice(ctx, desktopMac.DeviceID); d.Status != model.DeviceStatusRevoked {
+		t.Fatalf("mac desktop status = %s, want revoked", d.Status)
+	}
+	if !rev.ids[desktopMac.SessionID] || rev.ids[desktopLinux.SessionID] {
+		t.Fatal("linux desktop login must revoke previous desktop session only")
+	}
+	if len(kick.platforms) != 1 || kick.platforms[0] != osxPlatformID {
+		t.Fatalf("kicked platforms after linux desktop login = %v, want [%d]", kick.platforms, osxPlatformID)
+	}
+	if d, _ := store.TakeDevice(ctx, web.DeviceID); d.Status != model.DeviceStatusActive {
+		t.Fatal("desktop re-login must not revoke web device")
+	}
+	if d, _ := store.TakeDevice(ctx, iosRes.DeviceID); d.Status != model.DeviceStatusActive {
+		t.Fatal("desktop re-login must not revoke mobile device")
+	}
+	if got := svc.platformIDForDevice(&model.Device{DeviceType: model.DeviceTypeDesktop, Platform: "linux"}); got != linuxPlatformID {
+		t.Fatalf("linux desktop platform id = %d, want %d", got, linuxPlatformID)
 	}
 }

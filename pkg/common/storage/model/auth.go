@@ -116,3 +116,26 @@ type QRLogin struct {
 	CancelledAt    *time.Time
 	ClaimedAt      *time.Time
 }
+
+// UserSettings 是保存在 im_user.ex 扩展字段里的多端同步配置。
+//
+// ex 本身保留为 JSON 对象，其余业务写入的字段原样保留；
+// settings 仅是其中一个命名空间，避免覆盖已有扩展信息。
+type UserSettings struct {
+	Version   int            `json:"version"`
+	UpdatedAt int64          `json:"updated_at"`
+	Values    map[string]any `json:"values"`
+}
+
+// DeviceEvent 是账号内设备登录/退出事件的推送载荷（BusinessNotification key=auth.device）。
+type DeviceEvent struct {
+	EventID    string `json:"eventID"`
+	Action     string `json:"action"` // login | revoked | logout_all
+	DeviceID   string `json:"device_id"`
+	DeviceType string `json:"device_type"`
+	DeviceName string `json:"device_name"`
+	Platform   string `json:"platform"`
+	OSVersion  string `json:"os_version,omitempty"`
+	AppVersion string `json:"app_version,omitempty"`
+	Timestamp  int64  `json:"timestamp"`
+}

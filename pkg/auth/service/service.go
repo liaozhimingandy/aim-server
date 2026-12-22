@@ -46,6 +46,9 @@ type Store interface {
 	UpdateUserProfile(ctx context.Context, userID, nickname, faceURL string) error
 	TakeUser(ctx context.Context, userID string) (nickname, faceURL string, err error)
 
+	TakeUserSettings(ctx context.Context, userID string) (*model.UserSettings, error)
+	SaveUserSettings(ctx context.Context, userID string, values map[string]any, updatedAt int64) (*model.UserSettings, error)
+
 	UpsertDevice(ctx context.Context, id string, d *model.Device) (*model.Device, error)
 	TakeDevice(ctx context.Context, deviceID string) (*model.Device, error)
 	ListDevices(ctx context.Context, userID string) ([]*model.Device, error)
@@ -94,6 +97,12 @@ type Kicker interface {
 	Kick(ctx context.Context, userID string, platformID int32) error
 }
 
+// DeviceNotifier 把设备登录/退出事件复用 IM 长连接（BusinessNotification）推给同账号其它端，
+// 让移动端像微信一样立即出现「网页端已登录 / 已退出」提示，而不是等下一次轮询。
+type DeviceNotifier interface {
+	NotifyDeviceEvent(ctx context.Context, recvUserID string, event model.DeviceEvent) error
+}
+
 // Config 是认证服务的可调参数。
 type Config struct {
 	LoginQRTicketPrefix string
@@ -113,6 +122,7 @@ type Service struct {
 	revocation RevocationStore
 	registry   TokenRegistry
 	kicker     Kicker
+	notifier   DeviceNotifier
 	logto      LogtoVerifier
 	tokens     *aimtoken.Signer
 	cfg        Config
@@ -186,7 +196,7 @@ type LoginResult struct {
 }
 
 func (s *Service) platformID(deviceType string) int {
-	switch deviceType {
+	switch strings.ToLower(strings.TrimSpace(deviceType)) {
 	case model.DeviceTypeAndroid:
 		return androidPlatformID
 	case model.DeviceTypeIOS:
@@ -200,12 +210,46 @@ func (s *Service) platformID(deviceType string) int {
 	}
 }
 
+// loginGroup 把设备类型归并为互斥的登录分组：移动端（android/ios）合计只允许一个在线端，
+// Web 端只允许一个，桌面端只允许一个。不同分组之间可以同时在线。
+func loginGroup(deviceType string) string {
+	switch strings.ToLower(strings.TrimSpace(deviceType)) {
+	case model.DeviceTypeAndroid, model.DeviceTypeIOS:
+		return "mobile"
+	case model.DeviceTypeDesktop:
+		return "desktop"
+	default:
+		return "web"
+	}
+}
+
+// platformIDForDevice 用于踢线时定位实际连接的平台号；桌面端区分 Windows/macOS/Linux，
+// 避免 macOS/Linux 桌面端因统一按 Windows 平台号踢线而无法立即断开。
+func (s *Service) platformIDForDevice(d *model.Device) int {
+	if d == nil {
+		return webPlatformID
+	}
+	if strings.EqualFold(d.DeviceType, model.DeviceTypeDesktop) {
+		switch strings.ToLower(strings.TrimSpace(d.Platform)) {
+		case "macos", "mac", "osx", "darwin":
+			return osxPlatformID
+		case "linux":
+			return linuxPlatformID
+		default:
+			return desktopPlatformID
+		}
+	}
+	return s.platformID(d.DeviceType)
+}
+
 // 平台号与 aim-protocol/constant 对齐（此处用常量值而非包引用，避免业务层多一个依赖方向）。
 const (
 	iosPlatformID     = 1
 	androidPlatformID = 2
 	desktopPlatformID = 3
+	osxPlatformID     = 4
 	webPlatformID     = 5
+	linuxPlatformID   = 7
 )
 
 // validateDeviceInput 校验设备上报字段：设备 ID 必须是客户端生成的稳定标识。

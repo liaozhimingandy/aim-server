@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"aim/aim-server/pkg/common/storage/model"
 )
@@ -49,21 +48,30 @@ func (s *Service) ListDevices(ctx context.Context, userID, currentDeviceID strin
 	return out, nil
 }
 
-// enforceSingleDeviceLogin 保证同一用户在同一种设备端类型（android/ios/web/desktop）
-// 下只允许保留一个登录端：新登录成功前，撤销同类型其它在线设备及其会话，并让当前设备
-// 之前的会话失效，确保旧端立即被踢下线、不能继续刷新或使用 Access Token。
-func (s *Service) enforceSingleDeviceLogin(ctx context.Context, userID, keepDeviceID, deviceType string) error {
+// enforceSingleDeviceLogin 保证同一用户在同一登录分组下只保留一个登录端：
+//   - 移动端（android/ios）合计只允许一台；
+//   - Web 端只允许一个；
+//   - 桌面端只允许一台。
+//
+// 新登录成功前撤销同分组其它在线设备及当前设备旧会话，并按被撤销设备的实际平台踢下线，
+// 确保旧端立即断开、不能继续刷新或使用 Access Token。
+func (s *Service) enforceSingleDeviceLogin(ctx context.Context, userID string, keepDevice *model.Device) error {
+	if keepDevice == nil {
+		return ErrInvalidDeviceInput
+	}
+	group := loginGroup(keepDevice.DeviceType)
 	devices, err := s.store.ListDevices(ctx, userID)
 	if err != nil {
 		return err
 	}
 	now := s.now()
 	revokedSessions := make([]string, 0, 2)
+	platforms := make(map[int]struct{})
 	for _, d := range devices {
-		if d == nil || d.DeviceID == keepDeviceID {
+		if d == nil || d.DeviceID == keepDevice.DeviceID {
 			continue
 		}
-		if d.Status != model.DeviceStatusActive || !strings.EqualFold(d.DeviceType, deviceType) {
+		if d.Status != model.DeviceStatusActive || loginGroup(d.DeviceType) != group {
 			continue
 		}
 		_, sessionIDs, rerr := s.store.RevokeDevice(ctx, userID, d.DeviceID, "replaced_by_new_login", now)
@@ -74,9 +82,10 @@ func (s *Service) enforceSingleDeviceLogin(ctx context.Context, userID, keepDevi
 			return rerr
 		}
 		revokedSessions = append(revokedSessions, sessionIDs...)
+		platforms[s.platformIDForDevice(d)] = struct{}{}
 	}
 	// 同一台设备重新登录时，旧会话同样失效，只保留本次新签发的会话。
-	sameDeviceSessions, err := s.store.ActiveSessionIDsByDevice(ctx, userID, keepDeviceID)
+	sameDeviceSessions, err := s.store.ActiveSessionIDsByDevice(ctx, userID, keepDevice.DeviceID)
 	if err != nil {
 		return err
 	}
@@ -85,6 +94,7 @@ func (s *Service) enforceSingleDeviceLogin(ctx context.Context, userID, keepDevi
 			return err
 		}
 		revokedSessions = append(revokedSessions, sameDeviceSessions...)
+		platforms[s.platformIDForDevice(keepDevice)] = struct{}{}
 	}
 	if len(revokedSessions) == 0 {
 		return nil
@@ -94,7 +104,7 @@ func (s *Service) enforceSingleDeviceLogin(ctx context.Context, userID, keepDevi
 			return err
 		}
 	}
-	s.kick(ctx, userID, map[int]struct{}{s.platformID(deviceType): {}})
+	s.kick(ctx, userID, platforms)
 	return nil
 }
 
@@ -120,8 +130,50 @@ func (s *Service) RevokeDevice(ctx context.Context, userID, deviceID, reason str
 			return err
 		}
 	}
-	s.kick(ctx, userID, map[int]struct{}{s.platformID(device.DeviceType): {}})
+	s.kick(ctx, userID, map[int]struct{}{s.platformIDForDevice(device): {}})
+	s.notifyDeviceEvent(userID, "revoked", device)
 	return nil
+}
+
+// LogoutOtherDevices 撤销当前用户除 currentDeviceID 外的全部在线设备，
+// 当前手机保持登录，用于「退出其他设备」。
+func (s *Service) LogoutOtherDevices(ctx context.Context, userID, currentDeviceID string) (int, error) {
+	devices, err := s.store.ListDevices(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	now := s.now()
+	revokedSessions := make([]string, 0)
+	platforms := make(map[int]struct{})
+	revokedCount := 0
+	for _, d := range devices {
+		if d == nil || d.DeviceID == currentDeviceID || d.Status != model.DeviceStatusActive {
+			continue
+		}
+		revoked, sessionIDs, rerr := s.store.RevokeDevice(ctx, userID, d.DeviceID, "logout_other_devices", now)
+		if rerr != nil {
+			if errors.Is(rerr, model.ErrNotFound) {
+				continue
+			}
+			return 0, rerr
+		}
+		revokedCount++
+		revokedSessions = append(revokedSessions, sessionIDs...)
+		platforms[s.platformIDForDevice(d)] = struct{}{}
+		if revoked != nil {
+			s.notifyDeviceEvent(userID, "revoked", revoked)
+		}
+	}
+	if len(revokedSessions) == 0 {
+		return 0, nil
+	}
+	if s.revocation != nil {
+		if err := s.revocation.MarkRevoked(ctx, revokedSessions, s.tokens.AccessTTL()); err != nil {
+			return 0, err
+		}
+	}
+	s.kick(ctx, userID, platforms)
+	return revokedCount, nil
 }
 
 // Logout 只撤销当前会话，不影响同账号其它设备。
@@ -147,7 +199,7 @@ func (s *Service) LogoutAll(ctx context.Context, userID string) (int, error) {
 	if derr == nil {
 		platforms := make(map[int]struct{})
 		for _, d := range devices {
-			platforms[s.platformID(d.DeviceType)] = struct{}{}
+			platforms[s.platformIDForDevice(d)] = struct{}{}
 		}
 		s.kick(ctx, userID, platforms)
 	}
