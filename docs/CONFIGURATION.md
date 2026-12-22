@@ -14,6 +14,7 @@
 | `aim-push.yml` | 推送并发、离线推送 provider |
 | `aim-crontask.yml` | 定时任务开关与周期 |
 | `aim-rpc-*.yml` | 各 RPC 端口与业务开关 |
+| `aim-rpc-qr.yml` | QR 邀请凭证 RPC（默认 gRPC 10340 / Prometheus 12340） |
 | `kafka.yml` | Broker 地址、topic、消费组 |
 | `redis.yml` | Redis 地址与连接池 |
 | `postgres.yml` | PostgreSQL 19 连接串、库名、SSL、连接池、启动迁移开关 |
@@ -36,6 +37,7 @@ static:
     conversation: [ "127.0.0.1:10220" ]
     msg: [ "127.0.0.1:10280" ]
     third: [ "127.0.0.1:10300" ]
+    qr: [ "127.0.0.1:10340" ]
     push: [ "127.0.0.1:10170" ]
     messageGateway: [ "127.0.0.1:10140" ]
 ```
@@ -57,6 +59,8 @@ static:
 | `postgres.host` / `port` / `database` | `postgres.yml` | 隔离环境 `127.0.0.1:15432`，库名 `aim` |
 | `objectStorage.publicRead` | `object-storage.yml` | `false` 时必须使用预签名 URL 下载 |
 | `objectStorage.endpoint` / `externalAddress` | `object-storage.yml` | 分别为服务端访问与客户端访问地址，二者可不同 |
+| `AIM_QR_BASE_URL` | 环境变量 | QR 邀请完整链接基础地址；为空返回 `/invite/{token}` |
+| `AIM_QR_MAX_GROUP_MEMBERS` | 环境变量 | 二维码入群校验的群成员上限，默认 500 |
 
 ## 4. 环境差异
 

@@ -6,10 +6,10 @@ import (
 	"sync"
 	"time"
 
+	"aim/aim-server/internal/qr/model"
+	"aim/aim-server/internal/qr/protocol"
+	"aim/aim-server/internal/qr/repository"
 	"aim/aim-server/pkg/common/servererrs"
-	"aim/aim-server/qr/model"
-	"aim/aim-server/qr/protocol"
-	"aim/aim-server/qr/repository"
 
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/errs"

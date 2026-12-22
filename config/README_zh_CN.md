@@ -25,6 +25,7 @@
 | **aim-rpc-conversation.yml** | aim-rpc-conversation服务的监听IP、端口等配置              |
 | **aim-rpc-friend.yml**       | aim-rpc-friend服务的监听IP、端口等配置                    |
 | **aim-rpc-group.yml**        | aim-rpc-group服务的监听IP、端口等配置                     |
+| **aim-rpc-qr.yml**           | aim-rpc-qr服务的监听IP、端口等配置                        |
 | **aim-rpc-msg.yml**          | aim-rpc-msg服务的监听IP、端口及消息发送是否验证好友关系等配置 |
 
 ## 常用配置修改

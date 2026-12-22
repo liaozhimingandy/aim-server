@@ -4,10 +4,10 @@
 
 ## 1. 运行视图与健康判定
 
-13 个常驻进程（API 与网关各 2 实例时）：
+14 个常驻进程（API 与网关各 2 实例时）：
 
 ```
-aim-rpc-auth  aim-rpc-user  aim-rpc-friend  aim-rpc-group  aim-rpc-conversation
+aim-rpc-auth  aim-rpc-user  aim-rpc-friend  aim-rpc-group  aim-rpc-qr  aim-rpc-conversation
 aim-rpc-msg   aim-rpc-third aim-push       aim-msgtransfer aim-api(x2) aim-msggateway(x2)
 ```
 
@@ -16,7 +16,7 @@ aim-rpc-msg   aim-rpc-third aim-push       aim-msgtransfer aim-api(x2) aim-msgga
 | 层级 | 判定方式 | 通过标准 |
 | --- | --- | --- |
 | 进程 | `pgrep -af aim-` | 进程数与预期一致，重启次数不增长 |
-| 端口 | `ss -lntp` | 10002 / 10001 / 10140 / 10170 / 10200-10320 全部 LISTEN |
+| 端口 | `ss -lntp` | 10002 / 10001 / 10140 / 10170 / 10200-10340 / 12340 全部 LISTEN |
 | 存储 | `psql -c 'select 1'`、`redis-cli ping`、`kafka-topics --list` | 无超时、无认证失败 |
 | 业务 | 管理员 token + 发消息 + 对端收到推送 | `errCode=0`，PG 中 `msg_idempotency.status='PERSISTED'` |
 

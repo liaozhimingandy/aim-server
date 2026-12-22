@@ -3,8 +3,8 @@ package qr
 import (
 	"fmt"
 
-	"aim/aim-server/qr/handler"
-	"aim/aim-server/qr/rpc"
+	"aim/aim-server/internal/qr/handler"
+	"aim/aim-server/internal/qr/rpc"
 
 	pbqr "github.com/aim-im/aim-protocol/qr"
 	"github.com/gin-gonic/gin"

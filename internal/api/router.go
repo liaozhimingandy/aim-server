@@ -22,9 +22,9 @@ import (
 
 	"github.com/gin-contrib/gzip"
 
+	"aim/aim-server/internal/qr"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
-	"aim/aim-server/qr"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/apiresp"
 	"github.com/aim-im/aim-tools/discovery"

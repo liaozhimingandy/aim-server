@@ -16,6 +16,7 @@
 | 群组 RPC | `aim-rpc-group` | 10260 | `aim-rpc-group.yml` |
 | 消息 RPC | `aim-rpc-msg` | 10280 | `aim-rpc-msg.yml` |
 | 第三方 RPC | `aim-rpc-third` | 10300 | `aim-rpc-third.yml` |
+| QR 邀请 RPC | `aim-rpc-qr` | 10340 | `aim-rpc-qr.yml` |
 | 用户 RPC | `aim-rpc-user` | 10320 | `aim-rpc-user.yml` |
 | 定时任务 | `aim-crontask` | 无常驻端口 | `aim-crontask.yml` |
 
@@ -41,7 +42,7 @@ go build -p 1 -o bin/aim-msggateway  ./cmd/aim-msggateway
 go build -p 1 -o bin/aim-msgtransfer ./cmd/aim-msgtransfer
 go build -p 1 -o bin/aim-push        ./cmd/aim-push
 go build -p 1 -o bin/aim-crontask     ./cmd/aim-crontask
-for s in auth user friend group conversation msg third; do
+for s in auth user friend group conversation msg third qr; do
   go build -p 1 -o "bin/aim-rpc-$s" "./cmd/aim-rpc/aim-rpc-$s"
 done
 ```
@@ -108,6 +109,7 @@ docker run -d --name aim-redis -p 6379:6379 redis:7
 ./bin/aim-rpc-conversation -c ./config &
 ./bin/aim-rpc-msg         -c ./config &
 ./bin/aim-rpc-third       -c ./config &
+./bin/aim-rpc-qr          -c ./config &
 ./bin/aim-push            -c ./config &
 ./bin/aim-msgtransfer     -c ./config &
 ./bin/aim-api             -c ./config &
@@ -184,7 +186,7 @@ services:
 
 ```bash
 # 1) 进程与端口
-ss -lntp | grep -E '10001|10002|10140|10170|10200|10220|10240|10260|10280|10300|10320'
+ss -lntp | grep -E '10001|10002|10140|10170|10200|10220|10240|10260|10280|10300|10320|10340|12340'
 
 # 2) 数据库自检
 psql "postgres://aim:aim123@127.0.0.1:15432/aim?sslmode=disable" \

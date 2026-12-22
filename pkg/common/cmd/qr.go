@@ -3,9 +3,9 @@ package cmd
 import (
 	"context"
 
+	"aim/aim-server/internal/qr/rpc"
 	"aim/aim-server/pkg/common/startrpc"
 	"aim/aim-server/pkg/common/storage/versionctx"
-	"aim/aim-server/qr/rpc"
 	"aim/aim-server/version"
 
 	"github.com/aim-im/aim-tools/system/program"

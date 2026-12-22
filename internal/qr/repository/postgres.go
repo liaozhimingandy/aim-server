@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"aim/aim-server/internal/qr/model"
 	"aim/aim-server/pkg/common/servererrs"
 	pgdb "aim/aim-server/pkg/common/storage/database/pg"
-	"aim/aim-server/qr/model"
 
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/jackc/pgx/v5"

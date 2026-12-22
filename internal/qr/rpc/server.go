@@ -3,13 +3,13 @@ package rpc
 import (
 	"context"
 
+	"aim/aim-server/internal/qr/model"
+	"aim/aim-server/internal/qr/repository"
+	"aim/aim-server/internal/qr/service"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/database/pg"
 	"aim/aim-server/pkg/rpcli"
-	"aim/aim-server/qr/model"
-	"aim/aim-server/qr/repository"
-	"aim/aim-server/qr/service"
 
 	pbgroup "github.com/aim-im/aim-protocol/group"
 	pbqr "github.com/aim-im/aim-protocol/qr"

@@ -15,6 +15,7 @@
 | group-rpc | `cmd/aim-rpc/aim-rpc-group` | 10260 | 10405 | PostgreSQL、Redis、conversation、msg、user |
 | msg-rpc | `cmd/aim-rpc/aim-rpc-msg` | 10280 | 10406 | PostgreSQL、Redis、Kafka、conversation |
 | third-rpc | `cmd/aim-rpc/aim-rpc-third` | 10300 | 10407 | RustFS(S3)、PostgreSQL、Redis |
+| qr-rpc | `cmd/aim-rpc/aim-rpc-qr` | 10340 | 10340 | PostgreSQL、friend、group、user |
 | user-rpc | `cmd/aim-rpc/aim-rpc-user` | 10320 | 10408 | PostgreSQL、Redis、friend、group |
 
 ## 端口分配规则（隔离环境）
@@ -27,13 +28,15 @@
 
 ## 单容器 RPC 集成
 
-`deploy/aim-rpc-consolidation` 把上表 10402–10408 的七个 RPC 合并到一个容器：
+`deploy/aim-rpc-consolidation` 把上表 10402–10408 的七个基础 RPC 合并到一个容器：
 
 - 容器内进程名与可执行文件一一对应，日志带服务前缀。
 - 对外仅发布 10402–10408，服务名与 gRPC 接口不变。
 - 健康检查逐服务探测，任一必要 RPC 失败即整体 unhealthy。
 
+> 当前基线还包含独立的 `aim-rpc-qr`（`qr`，默认 10340），由 `start-config.yml` 单独拉起；QR 模块架构、HTTP/gRPC 接口与错误码详见 [`internal/qr/README.md`](../internal/qr/README.md)。
+
 ## 服务发现
 
-所有 RPC 客户端通过 `config/discovery.yml` 的 `static.services` 解析地址，键名与服务名一致：`auth`、`user`、`friend`、`group`、`conversation`、`msg`、`third`、`push`、`messageGateway`。缺任一键时启动即失败，不会静默降级。
+所有 RPC 客户端通过 `config/discovery.yml` 的 `static.services` 解析地址，键名与服务名一致：`auth`、`user`、`friend`、`group`、`conversation`、`msg`、`third`、`qr`、`push`、`messageGateway`。缺任一键时启动即失败，不会静默降级。
 

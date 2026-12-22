@@ -6,9 +6,9 @@ import (
 	"io"
 	"strconv"
 
+	"aim/aim-server/internal/qr/model"
+	"aim/aim-server/internal/qr/service"
 	"aim/aim-server/pkg/common/servererrs"
-	"aim/aim-server/qr/model"
-	"aim/aim-server/qr/service"
 
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/apiresp"

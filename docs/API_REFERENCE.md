@@ -399,9 +399,131 @@ POST /object/initiate_form_data
 | `POST /statistics/user/register` / `user/active` / `group/create` / `group/active` | 统计 |
 | `POST /jssdk/get_conversations` / `get_active_conversations` | 小程序/网页端会话 |
 
-## 10. WebSocket 长连接
+## 10. QR 邀请接口
 
-### 10.1 建立连接
+QR 邀请凭证由独立 RPC 服务 `aim-rpc-qr`（服务名 `qr`，默认 gRPC 端口 10340）提供，网关提供 `/qr/*` HTTP 接口。模块详情、数据表与并发语义见 [`internal/qr/README.md`](../internal/qr/README.md)。
+
+### 10.1 接口一览
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/qr/friend/create` | 创建/复用当前登录用户的个人好友邀请 |
+| POST | `/qr/friend/refresh` | 撤销旧个人邀请并生成新 Token |
+| POST | `/qr/group/create` | 创建群邀请（仅群主/管理员） |
+| POST | `/qr/resolve` | 解析 Token/邀请 URI，返回目标公开资料 |
+| POST | `/qr/friend/accept` | 接受好友邀请并走好友申请流程 |
+| POST | `/qr/group/accept` | 接受群邀请（直接入群或进入审核） |
+| POST | `/qr/revoke` | 撤销本人创建的邀请凭证 |
+| GET | `/qr/list` | 分页查询本人创建的邀请凭证 |
+
+鉴权与请求头：
+
+- POST 接口需要 `token` 与 `operationID` 请求头（网关全局校验）。
+- `GET /qr/list` 需要 `token` 请求头；`operationID` 可省略，由网关自动生成。
+- 除 `GET /qr/list` 外，POST 请求体均使用 JSON。响应采用统一的 `errCode / errMsg / errDlt / data` 包装。
+
+### 10.2 创建与刷新
+
+个人邀请：`POST /qr/friend/create`，请求体为空或 `{}`。返回：
+
+```json
+{
+  "token": "43-character-base64url-token",
+  "uri": "/invite/43-character-base64url-token",
+  "invite": {
+    "id": 12,
+    "invite_type": 1,
+    "creator_user_id": "u_a",
+    "target_id": "u_a",
+    "expire_at": 0,
+    "usage_limit": 0,
+    "usage_count": 0,
+    "approval_required": false,
+    "status": 1,
+    "created_at": 1797930000000,
+    "updated_at": 1797930000000
+  },
+  "reused": true
+}
+```
+
+- 个人邀请默认永不过期、不限次数、无需审核；有效邀请存在时复用同一 Token，服务重启后会撤销旧邀请并轮换新 Token（`revoked_old`）。
+- 刷新接口 `POST /qr/friend/refresh` 总是撤销旧个人邀请并返回新 Token。
+
+群邀请：`POST /qr/group/create`：
+
+```json
+{
+  "group_id": "g_1001",
+  "expire_at": 1797933600000,
+  "expire_seconds": 0,
+  "usage_limit": 20,
+  "approval_required": false
+}
+```
+
+`expire_at`（绝对毫秒时间戳）与 `expire_seconds`（相对秒数）不能同时设置；`usage_limit=0` 表示不限次数；创建者必须是群主或管理员；`approval_required=true` 时，即使群设置为直接入群也会强制进入审核流程。
+
+### 10.3 解析与接受
+
+解析：`POST /qr/resolve`：
+
+```json
+{ "token": "<token 或 /invite/{token} 链接>" }
+```
+
+也接受字段名 `uri`。返回 `invite_type`、`approval_required`、`expire_at`、`usage_limit`、`remaining_uses`（不限次数为 `-1`），以及目标公开资料 `user`（好友邀请）或 `group`（群邀请）。
+
+接受好友邀请：`POST /qr/friend/accept`：
+
+```json
+{ "token": "<token 或 uri>", "req_msg": "你好", "ex": "" }
+```
+
+返回 `{"status":"applied","target_user_id":"u_a","need_approval":true}`。接口校验不能添加自己、已是好友、被拉黑、已有待处理申请，然后调用既有好友申请服务发起申请。
+
+接受群邀请：`POST /qr/group/accept`：
+
+```json
+{ "token": "<token 或 uri>", "req_msg": "申请入群", "ex": "" }
+```
+
+返回 `status` 为 `joined` 或 `pending_approval`，同时返回 `group_id`、`need_approval`。接口校验群未解散、不是群成员、未被群封禁、成员数未达上限（默认 500，`AIM_QR_MAX_GROUP_MEMBERS` 可调）。
+
+### 10.4 撤销与列表
+
+撤销：`POST /qr/revoke`，请求体 `{"id":12}`（兼容 `invite_id`），只能撤销本人创建的邀请，返回 `{"revoked":true}`。
+
+列表：`GET /qr/list?page=1&page_size=20&invite_type=1&status=1`。
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `page` | `1` | 页码 |
+| `page_size` | `20` | 每页数量，最大 100 |
+| `invite_type` | 不限 | `1` 好友 / `2` 群组 |
+| `status` | 不限 | `1` active / `2` revoked / `3` expired / `4` exhausted |
+
+返回 `{"total": 1, "list": [ ... ]}`，列表项不包含 `code_hash` 等敏感字段。
+
+### 10.5 QR 错误码
+
+| 错误码 | 错误名 | 说明 |
+| --- | --- | --- |
+| `1901` | `InviteNotFound` | 邀请不存在 |
+| `1902` | `InviteExpired` | 邀请已过期 |
+| `1903` | `InviteRevoked` | 邀请已撤销 |
+| `1904` | `InviteExhausted` | 使用次数已耗尽 |
+| `1905` | `InviteNoPermission` | 无权限创建群邀请或撤销邀请 |
+| `1906` | `InviteTargetNotFound` | 目标好友/群不存在 |
+| `1907` | `FriendRequestExists` | 已有待处理好友申请 |
+| `1908` | `GroupMemberExists` | 已是群成员 |
+| `1909` | `GroupFull` | 群成员达到上限 |
+| `1910` | `GroupMemberBanned` | 用户被群封禁 |
+
+其余业务错误复用既有错误码（`1001` 参数/Token 非法、`1301` 不能添加自己、`1302` 被拉黑、`1304` 已是好友、`1204` 群已解散等）。
+## 11. WebSocket 长连接
+
+### 11.1 建立连接
 
 ```
 ws://<gateway>:10001/?sendID=<userID>&platformID=5&token=<token>&operationID=<uuid>&compression=gzip&sdkType=js&isMsgResp=1
@@ -421,7 +543,7 @@ ws://<gateway>:10001/?sendID=<userID>&platformID=5&token=<token>&operationID=<uu
 
 同一 `userID + platformID` 重复登录会踢掉旧连接（客户端收到 2002 后需重新取 token 再连）。
 
-### 10.2 帧格式
+### 11.2 帧格式
 
 请求（JSON SDK）：
 
@@ -451,7 +573,7 @@ ws://<gateway>:10001/?sendID=<userID>&platformID=5&token=<token>&operationID=<uu
 
 `data` 为对应请求的响应体（JSON SDK 为 JSON，Go SDK 为 gob 编码的字节流）；`msgIncr` 由客户端递增，用于请求响应配对。
 
-### 10.3 指令表
+### 11.3 指令表
 
 | 指令 | 名称 | 说明 |
 | --- | --- | --- |
@@ -469,13 +591,13 @@ ws://<gateway>:10001/?sendID=<userID>&platformID=5&token=<token>&operationID=<uu
 | 2005 | SubUserOnlineStatus | 订阅用户在线状态 |
 | 3001 | DataError | 数据错误 |
 
-### 10.4 心跳
+### 11.4 心跳
 
 - 服务端按 `websocketTimeout` 与心跳周期发送 Ping，客户端必须回 Pong；连续未响应会被断开。
 - 客户端也可主动 Ping，收到 Pong 即视为链路存活。
 - 断线后重连必须先用 1001/1002 补齐 `hasReadSeq` 之后的消息，再恢复推送。
 
-## 11. 兼容性说明
+## 12. 兼容性说明
 
 - 字段命名统一为小驼峰（`userID`、`clientMsgID`），与 `aim-protocol` protobuf JSON 命名一致。
 - 所有分页接口使用 `offset` / `count`（部分 RPC 层为 `pageNumber` / `showNumber`，API 层已做转换）。

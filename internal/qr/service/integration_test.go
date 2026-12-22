@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"aim/aim-server/internal/qr/handler"
+	"aim/aim-server/internal/qr/model"
+	"aim/aim-server/internal/qr/protocol"
+	"aim/aim-server/internal/qr/repository"
+	"aim/aim-server/internal/qr/service"
 	"aim/aim-server/pkg/common/servererrs"
 	pgdb "aim/aim-server/pkg/common/storage/database/pg"
-	"aim/aim-server/qr/handler"
-	"aim/aim-server/qr/model"
-	"aim/aim-server/qr/protocol"
-	"aim/aim-server/qr/repository"
-	"aim/aim-server/qr/service"
 
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/gin-gonic/gin"

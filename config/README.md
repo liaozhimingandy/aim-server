@@ -26,6 +26,7 @@ title: 'AIM Configuration Files and Common Configuration Item Modifications Guid
 | **aim-rpc-conversation.yml** | Configurations for listening IP, port, etc., in aim-rpc-conversation service. |
 | **aim-rpc-friend.yml**       | Configurations for listening IP, port, etc., in aim-rpc-friend service. |
 | **aim-rpc-group.yml**        | Configurations for listening IP, port, etc., in aim-rpc-group service. |
+| **aim-rpc-qr.yml**           | Configurations for listening IP, port, etc., in aim-rpc-qr service. |
 | **aim-rpc-msg.yml**          | Configurations for listening IP, port, and whether to verify friendship before sending messages in aim-rpc-msg service. |
 
 ## Common Configuration Item Modifications

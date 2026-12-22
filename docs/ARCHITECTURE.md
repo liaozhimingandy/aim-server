@@ -10,8 +10,8 @@
         │               └──────────────┘        │
         │                                       ▼
         │ WS            ┌──────────────────┐  ┌──────────────────────────────────────┐
-        └──────────────▶│ aim-msggateway│─▶│ 7 × RPC (auth/user/friend/group/     │
-                        └──────────────────┘  │ conversation/msg/third)              │
+        └──────────────▶│ aim-msggateway│─▶│ 8 × RPC (auth/user/friend/group/     │
+                        └──────────────────┘  │ qr/conversation/msg/third)           │
                                ▲              └──────────────────────────────────────┘
                                │ push                 │            │
                         ┌──────────────┐              ▼            ▼
@@ -31,7 +31,7 @@
 - **aim-msgtransfer**：Kafka 消费者，把消息写入 PostgreSQL（`toPG`）并更新 Redis 会话/Seq 缓存（`toRedis`）。
 - **aim-push**：在线推送（经 gateway）与离线推送（第三方通道）。
 - **aim-crontask**：定时任务（消息清理、状态巡检等）。
-- **7 × RPC**：auth、user、friend、group、conversation、msg、third，均为独立 gRPC 服务进程。
+- **8 × RPC**：auth、user、friend、group、qr、conversation、msg、third，均为独立 gRPC 服务进程；`aim-rpc-qr` 负责二维码邀请凭证与好友/入群业务协调，`aim-api` 通过 gRPC 调用，不直接访问 QR 数据表。
 
 ## 2. 代码分层
 
@@ -42,7 +42,8 @@
 | `internal/msggateway/` | WS 连接管理、上下行消息编解码、心跳、多端登录 |
 | `internal/msgtransfer/` | Kafka 消费、批处理、PostgreSQL/Redis 写入 |
 | `internal/push/` | 推送路由、在线推送、离线推送 provider |
-| `internal/rpc/` | 七个 RPC 的业务实现 |
+| `internal/rpc/` | 各独立 RPC 的业务实现（auth/user/friend/group/conversation/msg/third） |
+| `internal/qr/` | QR 邀请凭证模块：HTTP `/qr/*`、gRPC 服务/客户端、业务编排、PostgreSQL 仓储与协议（详见 [`internal/qr/README.md`](../internal/qr/README.md)） |
 | `internal/crontask/` | 定时任务 |
 | `pkg/common/` | 配置、日志、错误码、静态服务发现、上下文工具 |
 | `pkg/mq/` | Kafka 生产者/消费者封装 |
@@ -67,6 +68,11 @@
 6. **MongoDB → PostgreSQL 19 迁移**（本分支）
    - 删除 `pkg/common/storage/database/mgo`、`storage/store`、mongo 部署清单与 `mongodb.yml`。
    - 新增 `pkg/common/storage/database/pg`（DAO + 事务 + 迁移 SQL），消息以 `messages` 行存储，Seq 水位存于 `seq_conversations`，离线消息与历史消息查询均为 SQL。
+7. **QR 邀请凭证模块独立进程**（`036d098`）
+   - 协议：`third_party/aim-protocol/qr/qr.proto`（服务 `aim.qr.QR`）；进程入口：`cmd/aim-rpc/aim-rpc-qr`，默认端口 10340。
+   - 代码：`internal/qr/` 按 `handler / rpc / service / repository / model / protocol` 分层；网关 `/qr/*` 仅通过 `pkg/rpcli.NewQRClient` 调用。
+   - 存储：迁移 `0015_qr_invite.sql` 新增 `im_invite_code`、`im_invite_usage`（及预留的 `im_group_ban`）；数据库只存 `SHA256(token)`。
+   - 一致性：PG 事务内原子预占次数 + 跨 RPC 失败退款补偿；个人邀请 Token 复用缓存位于 `aim-rpc-qr` 进程内（默认单实例部署）。
 
 ## 4. 尚未实现 / 不在本基线
 

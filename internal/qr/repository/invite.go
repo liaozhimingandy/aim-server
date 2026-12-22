@@ -3,7 +3,7 @@ package repository
 import (
 	"context"
 
-	"aim/aim-server/qr/model"
+	"aim/aim-server/internal/qr/model"
 )
 
 // ListFilter 邀请凭证列表筛选条件。

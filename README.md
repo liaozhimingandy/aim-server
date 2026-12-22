@@ -15,6 +15,7 @@ AIM Server 是 AIM 即时通讯系统的服务端。当前以 Go 服务端作为
 | 好友关系、单聊文本消息 | 已实现，已运行验证 |
 | 群聊、会话、历史消息与 Seq 同步 | 已实现，已运行验证 |
 | 图片 / 文件消息（RustFS + S3 + third-rpc） | 已实现，隔离环境已运行验证 |
+| 好友 / 群组二维码邀请（独立 `aim-rpc-qr` + PostgreSQL） | 已实现，生产环境已运行验证 |
 | 静态服务发现（无 etcd） | 已实现，已运行验证 |
 | Kafka 多分区消费确认 | 已实现，故障注入验证通过 |
 | Seq 最小安全防线 | 已实现，存在剩余风险 |
@@ -55,7 +56,7 @@ go build -o bin\aim-msggateway.exe .\cmd\aim-msggateway
 
 ```text
 cmd/                     服务入口（api、msggateway、msgtransfer、push、crontask、rpc/*）
-internal/                业务实现
+internal/                业务实现（api、msggateway、msgtransfer、push、rpc/*、qr、rtc、tools）
 pkg/                     公共库
 config/                  配置模板
 deploy/                  部署资产（单容器方案、监控栈）
@@ -72,6 +73,7 @@ scripts/ci/              CI 构建脚本
 - `docs/SERVICE_CATALOG.md` — 服务、端口、依赖
 - `docs/MESSAGE_FLOW.md` — 消息写入、投递、消费链路
 - `docs/CONFIGURATION.md` — 配置项与静态服务发现
+- `internal/qr/README.md` — QR 邀请凭证模块（架构、HTTP/gRPC 接口、数据表、并发与测试）
 - `docs/TESTING.md` — 构建与测试方法
 - `docs/PROJECT_INDEPENDENCE.md` — 项目独立性说明
 - `docs/LEGAL_AND_LICENSES.md` — 许可证与义务

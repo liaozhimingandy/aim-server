@@ -121,6 +121,12 @@ scrape_configs:
         labels:
           service: aim-rpc-group
 
+  - job_name: aim-rpc-qr
+    static_configs:
+      - targets: ['127.0.0.1:12340']
+        labels:
+          service: aim-rpc-qr
+
   - job_name: aim-rpc-msg
     static_configs:
       - targets: ['127.0.0.1:12280']

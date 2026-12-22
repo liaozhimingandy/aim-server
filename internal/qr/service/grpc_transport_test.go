@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"testing"
 
+	"aim/aim-server/internal/qr"
+	"aim/aim-server/internal/qr/rpc"
+	"aim/aim-server/internal/qr/service"
 	"aim/aim-server/pkg/common/servererrs"
-	"aim/aim-server/qr"
-	"aim/aim-server/qr/rpc"
-	"aim/aim-server/qr/service"
 
 	"github.com/aim-im/aim-protocol/constant"
 	pbqr "github.com/aim-im/aim-protocol/qr"

@@ -1,8 +1,8 @@
 package rpc
 
 import (
-	"aim/aim-server/qr/model"
-	"aim/aim-server/qr/service"
+	"aim/aim-server/internal/qr/model"
+	"aim/aim-server/internal/qr/service"
 
 	pbqr "github.com/aim-im/aim-protocol/qr"
 )

@@ -25,7 +25,7 @@ go build -o bin/aim-msggateway.exe  .\cmd\aim-msggateway
 go build -o bin/aim-msgtransfer.exe .\cmd\aim-msgtransfer
 go build -o bin/aim-push.exe        .\cmd\aim-push
 go build -o bin/aim-crontask.exe    .\cmd\aim-crontask
-foreach ($s in 'auth','user','friend','group','conversation','msg','third') {
+foreach ($s in 'auth','user','friend','group','conversation','msg','third','qr') {
   go build -o "bin/aim-rpc-$s.exe" ".\cmd\aim-rpc\aim-rpc-$s"
 }
 ```
@@ -39,7 +39,7 @@ $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
 ## 3. 原生进程启动顺序
 
 1. PostgreSQL 19 / Redis / Kafka / RustFS 就绪（RustFS 需预先建 bucket `aim`）。
-2. 七个 RPC：`aim-rpc-auth`、`user`、`friend`、`group`、`conversation`、`msg`、`third`，端口见 `SERVICE_CATALOG.md`。
+2. 八个 RPC：`aim-rpc-auth`、`user`、`friend`、`group`、`conversation`、`msg`、`third`、`qr`，端口见 `SERVICE_CATALOG.md`（`aim-rpc-qr` 默认 10340）。
 3. `aim-push`（10170）。
 4. `aim-msgtransfer`（无监听端口，消费 Kafka）。
 5. `aim-api`（HTTP 10102）。
@@ -53,7 +53,7 @@ $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
 
 ## 4. RPC 单容器部署
 
-目录：`deploy/aim-rpc-consolidation/`
+目录：`deploy/aim-rpc-consolidation/`（覆盖七个基础 RPC 的历史单容器方案；`aim-rpc-qr` 作为独立进程由 `start-config.yml` / 各自部署单元拉起，模块说明见 [`internal/qr/README.md`](../internal/qr/README.md)）。
 
 | 文件 | 作用 |
 | --- | --- |
