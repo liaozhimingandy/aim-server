@@ -241,6 +241,7 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		authed.POST("/qr/scan", authn.QRScan)
 		authed.POST("/qr/confirm", authn.QRConfirm)
 		authed.GET("/devices", authn.Devices)
+		authed.GET("/devices/events", authn.DeviceEvents)
 		authed.POST("/devices/revoke-others", authn.LogoutOtherDevices)
 		authed.POST("/devices/:device_id/revoke", authn.RevokeDevice)
 		authed.POST("/logout", authn.Logout)

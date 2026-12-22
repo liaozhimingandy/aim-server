@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sort"
 
 	"aim/aim-server/pkg/common/storage/model"
 )
@@ -46,6 +47,41 @@ func (s *Service) ListDevices(ctx context.Context, userID, currentDeviceID strin
 		})
 	}
 	return out, nil
+}
+
+// ListDeviceLoginEvents 是设备登录事件的补偿查询：返回 sinceMillis 之后其它设备
+// 成功登录产生的事件（按时间升序）。实时 BusinessNotification 丢失或移动端离线时，
+// 客户端轮询该接口即可补回「网页端/桌面端已登录」提示，不会漏掉登录提醒。
+func (s *Service) ListDeviceLoginEvents(ctx context.Context, userID, currentDeviceID string, sinceMillis int64) ([]model.DeviceEvent, int64, error) {
+	devices, err := s.store.ListDevices(ctx, userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	now := s.now().UnixMilli()
+	events := make([]model.DeviceEvent, 0)
+	for _, d := range devices {
+		if d == nil || d.DeviceID == "" || d.DeviceID == currentDeviceID ||
+			d.Status != model.DeviceStatusActive || d.LastLoginAt.IsZero() {
+			continue
+		}
+		ts := d.LastLoginAt.UnixMilli()
+		if sinceMillis > 0 && ts <= sinceMillis {
+			continue
+		}
+		events = append(events, model.DeviceEvent{
+			EventID:    "login:" + d.DeviceID + ":" + itoa64(ts),
+			Action:     "login",
+			DeviceID:   d.DeviceID,
+			DeviceType: d.DeviceType,
+			DeviceName: d.DeviceName,
+			Platform:   d.Platform,
+			OSVersion:  d.OSVersion,
+			AppVersion: d.AppVersion,
+			Timestamp:  ts,
+		})
+	}
+	sort.Slice(events, func(i, j int) bool { return events[i].Timestamp < events[j].Timestamp })
+	return events, now, nil
 }
 
 // enforceSingleDeviceLogin 保证同一用户在同一登录分组下只保留一个登录端：

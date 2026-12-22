@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"aim/aim-server/pkg/common/storage/cache/cachekey"
 	redisCache "aim/aim-server/pkg/common/storage/cache/redis"
 	"aim/aim-server/pkg/common/storage/database/pg"
+	"aim/aim-server/pkg/common/storage/model"
 	"github.com/aim-im/aim-protocol/msggateway"
 	"github.com/aim-im/aim-tools/apiresp"
 	"github.com/aim-im/aim-tools/db/redisutil"
@@ -531,6 +533,35 @@ func (a *AuthnApi) Devices(c *gin.Context) {
 		})
 	}
 	apiresp.GinSuccess(c, out)
+}
+
+// DeviceEvents GET /auth/devices/events?since_ms=...
+// 设备登录事件补偿查询：实时 BusinessNotification 丢失、应用在后台或刚恢复网络时，
+// 客户端用上次游标拉取遗漏的登录事件并刷新设备列表。
+func (a *AuthnApi) DeviceEvents(c *gin.Context) {
+	claims := claimsOf(c)
+	if claims == nil {
+		apiresp.GinError(c, servererrs.ErrTokenInvalid.Wrap())
+		return
+	}
+	var sinceMillis int64
+	if raw := strings.TrimSpace(c.Query("since_ms")); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v < 0 {
+			apiresp.GinError(c, servererrs.ErrArgs.WrapMsg("invalid since_ms"))
+			return
+		}
+		sinceMillis = v
+	}
+	events, serverTime, err := a.svc.ListDeviceLoginEvents(c, claims.UserID, claims.DeviceID, sinceMillis)
+	if err != nil {
+		apiresp.GinError(c, err)
+		return
+	}
+	apiresp.GinSuccess(c, struct {
+		Events     []model.DeviceEvent `json:"events"`
+		ServerTime int64               `json:"server_time"`
+	}{Events: events, ServerTime: serverTime})
 }
 
 // RevokeDevice POST /auth/devices/:device_id/revoke
