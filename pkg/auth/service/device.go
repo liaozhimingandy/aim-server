@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"aim/aim-server/pkg/common/storage/model"
 )
@@ -46,6 +47,55 @@ func (s *Service) ListDevices(ctx context.Context, userID, currentDeviceID strin
 		})
 	}
 	return out, nil
+}
+
+// enforceSingleDeviceLogin 保证同一用户在同一种设备端类型（android/ios/web/desktop）
+// 下只允许保留一个登录端：新登录成功前，撤销同类型其它在线设备及其会话，并让当前设备
+// 之前的会话失效，确保旧端立即被踢下线、不能继续刷新或使用 Access Token。
+func (s *Service) enforceSingleDeviceLogin(ctx context.Context, userID, keepDeviceID, deviceType string) error {
+	devices, err := s.store.ListDevices(ctx, userID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	revokedSessions := make([]string, 0, 2)
+	for _, d := range devices {
+		if d == nil || d.DeviceID == keepDeviceID {
+			continue
+		}
+		if d.Status != model.DeviceStatusActive || !strings.EqualFold(d.DeviceType, deviceType) {
+			continue
+		}
+		_, sessionIDs, rerr := s.store.RevokeDevice(ctx, userID, d.DeviceID, "replaced_by_new_login", now)
+		if rerr != nil {
+			if errors.Is(rerr, model.ErrNotFound) {
+				continue
+			}
+			return rerr
+		}
+		revokedSessions = append(revokedSessions, sessionIDs...)
+	}
+	// 同一台设备重新登录时，旧会话同样失效，只保留本次新签发的会话。
+	sameDeviceSessions, err := s.store.ActiveSessionIDsByDevice(ctx, userID, keepDeviceID)
+	if err != nil {
+		return err
+	}
+	if len(sameDeviceSessions) > 0 {
+		if err := s.store.RevokeSessions(ctx, sameDeviceSessions, "replaced_by_new_login", now); err != nil {
+			return err
+		}
+		revokedSessions = append(revokedSessions, sameDeviceSessions...)
+	}
+	if len(revokedSessions) == 0 {
+		return nil
+	}
+	if s.revocation != nil {
+		if err := s.revocation.MarkRevoked(ctx, revokedSessions, s.tokens.AccessTTL()); err != nil {
+			return err
+		}
+	}
+	s.kick(ctx, userID, map[int]struct{}{s.platformID(deviceType): {}})
+	return nil
 }
 
 // RevokeDevice 撤销指定设备：撤销其全部会话、失效 Refresh Token、关闭对应 WebSocket。

@@ -829,3 +829,88 @@ func TestLogoutAndLogoutAll(t *testing.T) {
 	}
 }
 
+
+func TestSingleLoginPerDeviceTypeForWebQr(t *testing.T) {
+	svc, store, rev, kick, _ := newTestService(t, &stubLogto{sub: "logto-sub-1"})
+	ctx := context.Background()
+	mobile, err := svc.ExchangeLogto(ctx, "t", mobileInput("device-android01"))
+	if err != nil {
+		t.Fatalf("mobile exchange: %v", err)
+	}
+	qrLogin := func(deviceID string) *LoginResult {
+		t.Helper()
+		qr, err := svc.CreateQR(ctx, webInput(deviceID), "127.0.0.1", "UA")
+		if err != nil {
+			t.Fatalf("create qr %s: %v", deviceID, err)
+		}
+		if _, err := svc.ScanQR(ctx, mobile.UserID, qr.QRCode); err != nil {
+			t.Fatalf("scan %s: %v", deviceID, err)
+		}
+		if _, err := svc.ConfirmQR(ctx, mobile.UserID, qr.QRLoginID, true); err != nil {
+			t.Fatalf("confirm %s: %v", deviceID, err)
+		}
+		done, err := svc.PollQR(ctx, qr.QRLoginID, qr.PollSecret)
+		if err != nil || done.Login == nil {
+			t.Fatalf("poll %s: done=%+v err=%v", deviceID, done, err)
+		}
+		return done.Login
+	}
+
+	first := qrLogin("web-device-0001")
+	kick.platforms = nil
+	second := qrLogin("web-device-0002")
+
+	old, err := store.TakeDevice(ctx, "web-device-0001")
+	if err != nil {
+		t.Fatalf("take old device: %v", err)
+	}
+	if old.Status != model.DeviceStatusRevoked {
+		t.Fatalf("old web device status = %s, want revoked", old.Status)
+	}
+	if !rev.ids[first.SessionID] {
+		t.Fatal("old web session must be revoked when a new web login succeeds")
+	}
+	if rev.ids[second.SessionID] {
+		t.Fatal("new web session must stay active")
+	}
+	foundKick := false
+	for _, p := range kick.platforms {
+		if p == webPlatformID {
+			foundKick = true
+		}
+	}
+	if !foundKick {
+		t.Fatalf("kicked platforms = %v, want web platform %d", kick.platforms, webPlatformID)
+	}
+}
+
+func TestSingleLoginPerDeviceTypeForMobileRelogin(t *testing.T) {
+	svc, store, rev, _, _ := newTestService(t, &stubLogto{sub: "logto-sub-1"})
+	ctx := context.Background()
+	first, err := svc.ExchangeLogto(ctx, "t", mobileInput("device-android01"))
+	if err != nil {
+		t.Fatalf("first exchange: %v", err)
+	}
+	second, err := svc.ExchangeLogto(ctx, "t", mobileInput("device-android02"))
+	if err != nil {
+		t.Fatalf("second exchange: %v", err)
+	}
+	old, err := store.TakeDevice(ctx, "device-android01")
+	if err != nil {
+		t.Fatalf("take old device: %v", err)
+	}
+	if old.Status != model.DeviceStatusRevoked {
+		t.Fatalf("old android device status = %s, want revoked", old.Status)
+	}
+	if !rev.ids[first.SessionID] || rev.ids[second.SessionID] {
+		t.Fatal("only the previous android session should be revoked")
+	}
+	// 同一设备重新登录：旧会话也必须失效，只保留新会话。
+	third, err := svc.ExchangeLogto(ctx, "t", mobileInput("device-android02"))
+	if err != nil {
+		t.Fatalf("third exchange: %v", err)
+	}
+	if !rev.ids[second.SessionID] || rev.ids[third.SessionID] {
+		t.Fatal("same-device relogin must revoke previous session only")
+	}
+}

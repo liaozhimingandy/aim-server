@@ -53,6 +53,10 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 		}
 		return nil, err
 	}
+	// 同一设备端类型只允许保留一个登录端：踢掉该用户旧的同类型设备/旧会话。
+	if err := s.enforceSingleDeviceLogin(ctx, userID, device.DeviceID, in.DeviceType); err != nil {
+		return nil, err
+	}
 
 	pair, err := s.issueSession(ctx, userID, device, in.DeviceType)
 	if err != nil {

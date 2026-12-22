@@ -248,6 +248,10 @@ func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResul
 		}
 		return nil, err
 	}
+	// 同一种设备端（如 Web）只允许一个登录端：新 Web 登录成功时踢掉旧的 Web 登录。
+	if err := s.enforceSingleDeviceLogin(ctx, rec.UserID, device.DeviceID, rec.DeviceType); err != nil {
+		return nil, err
+	}
 	pair, err := s.issueSessionFixed(ctx, rec.UserID, device, sessionID)
 	if err != nil {
 		return nil, err
