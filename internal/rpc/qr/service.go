@@ -1,187 +1,58 @@
-package service
+package qr
 
 import (
 	"context"
 	"errors"
 	"sync"
-	"time"
 
-	"aim/aim-server/internal/qr/model"
-	"aim/aim-server/internal/qr/protocol"
-	"aim/aim-server/internal/qr/repository"
+	"aim/aim-server/internal/rpc/qr/protocol"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/cache"
+	"aim/aim-server/pkg/common/storage/database"
+	"aim/aim-server/pkg/common/storage/model"
 
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
 )
 
-const DefaultMaxGroupMembers = 500
-
-// Options QR 服务配置。
-type Options struct {
-	// BaseURL 用于拼接完整邀请链接；为空时只返回 /invite/{token} 路径。
-	BaseURL string
-	// MaxGroupMembers 二维码入群的群成员上限；<=0 时使用 DefaultMaxGroupMembers。
-	MaxGroupMembers int
-	// Now 可注入时钟，便于测试过期逻辑。
-	Now func() time.Time
-}
-
-func (o Options) nowMs() int64 {
-	if o.Now != nil {
-		return o.Now().UnixMilli()
-	}
-	return time.Now().UnixMilli()
-}
-
-func (o Options) maxGroupMembers() int {
-	if o.MaxGroupMembers <= 0 {
-		return DefaultMaxGroupMembers
-	}
-	return o.MaxGroupMembers
-}
-
-// UserProfile 好友邀请解析后返回的用户公开资料。
-type UserProfile struct {
-	UserID   string `json:"user_id"`
-	Nickname string `json:"nickname"`
-	FaceURL  string `json:"face_url"`
-}
-
-// GroupProfile 群邀请解析后返回的群公开资料（不包含群成员列表）。
-type GroupProfile struct {
-	GroupID          string `json:"group_id"`
-	GroupName        string `json:"group_name"`
-	FaceURL          string `json:"face_url"`
-	Notification     string `json:"notification"`
-	Introduction     string `json:"introduction"`
-	OwnerUserID      string `json:"owner_user_id"`
-	MemberCount      int    `json:"member_count"`
-	Status           int32  `json:"status"`
-	NeedVerification int32  `json:"need_verification"`
-}
-
-// FriendService 复用既有好友业务 Service 的适配接口。
-type FriendService interface {
-	GetUserPublicInfo(ctx context.Context, userID string) (*UserProfile, error)
-	IsFriend(ctx context.Context, userID1, userID2 string) (bool, error)
-	IsBlack(ctx context.Context, userID1, userID2 string) (bool, error)
-	HasPendingFriendRequest(ctx context.Context, userID1, userID2 string) (bool, error)
-	ApplyToAddFriend(ctx context.Context, fromUserID, toUserID, reqMsg, ex string) error
-}
-
-// JoinGroupResult 入群业务调用结果。
-type JoinGroupResult struct {
-	NeedApproval bool
-}
-
-// GroupService 复用既有群组业务 Service 的适配接口。
-type GroupService interface {
-	GetGroupPublicInfo(ctx context.Context, groupID string) (*GroupProfile, error)
-	GetGroupMemberRole(ctx context.Context, groupID, userID string) (role int32, isMember bool, err error)
-	GetGroupMemberCount(ctx context.Context, groupID string) (int, error)
-	IsGroupMember(ctx context.Context, groupID, userID string) (bool, error)
-	IsGroupBanned(ctx context.Context, groupID, userID string) (bool, error)
-	JoinGroup(ctx context.Context, userID, groupID, reqMsg, ex string, forceApproval bool) (*JoinGroupResult, error)
-}
-
-// CreateInviteResult 创建/刷新邀请凭证返回结果，Token 仅在此时返回。
-type CreateInviteResult struct {
-	Token      string            `json:"token"`
-	URI        string            `json:"uri"`
-	Invite     *model.InviteCode `json:"invite"`
-	Reused     bool              `json:"reused,omitempty"`
-	RevokedOld int               `json:"revoked_old,omitempty"`
-}
-
-// ResolveResult 解析邀请返回的公开信息。
-type ResolveResult struct {
-	InviteType       model.InviteType `json:"invite_type"`
-	User             *UserProfile     `json:"user,omitempty"`
-	Group            *GroupProfile    `json:"group,omitempty"`
-	ApprovalRequired bool             `json:"approval_required"`
-	ExpireAt         int64            `json:"expire_at"`
-	UsageLimit       int              `json:"usage_limit"`
-	RemainingUses    int              `json:"remaining_uses"`
-}
-
-// CreateGroupInviteInput 创建群邀请参数。
-type CreateGroupInviteInput struct {
-	GroupID          string
-	ExpireAt         int64
-	ExpireSeconds    int64
-	UsageLimit       int
-	ApprovalRequired bool
-}
-
-// ListInvitesInput 查询邀请列表参数。
-type ListInvitesInput struct {
-	Page       int
-	PageSize   int
-	InviteType *model.InviteType
-	Status     *model.InviteStatus
-}
-
 // Service 实现 QR 邀请凭证的创建、解析、撤销、列表与好友/入群业务协调。
 type Service struct {
-	repo    repository.InviteRepository
+	repo    database.Invite
 	friends FriendService
 	groups  GroupService
 	opts    Options
+	tokens  cache.InviteTokenCache
 
-	tokens      *tokenCache
 	friendMu    sync.Mutex
 	groupLocks  sync.Map // groupID -> *sync.Mutex
 	acceptLocks sync.Map // "friend:viewer|target" -> *sync.Mutex
 }
 
-func NewService(repo repository.InviteRepository, friends FriendService, groups GroupService, opts Options) *Service {
+func NewService(repo database.Invite, friends FriendService, groups GroupService, opts Options) *Service {
+	tokens := opts.TokenCache
+	if tokens == nil {
+		tokens = newMemoryInviteTokenCache()
+	}
 	return &Service{
 		repo:    repo,
 		friends: friends,
 		groups:  groups,
 		opts:    opts,
-		tokens:  newTokenCache(),
+		tokens:  tokens,
 	}
 }
 
-// tokenCache 仅在 API 进程内存保存刚生成的个人邀请原始 Token，用于复用个人邀请时再次返回二维码内容。
-// PostgreSQL 始终只保存 SHA256(token)；进程重启或缓存缺失时由 CreateFriendInvite 轮换生成新 Token。
-type tokenCache struct {
-	mu     sync.RWMutex
-	tokens map[string]cachedToken
-}
-
-type cachedToken struct {
-	inviteID int64
-	token    string
-}
-
-func newTokenCache() *tokenCache {
-	return &tokenCache{tokens: make(map[string]cachedToken)}
-}
-
-func (c *tokenCache) get(creatorUserID string, inviteID int64) (string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, ok := c.tokens[creatorUserID]
-	if !ok || v.inviteID != inviteID {
-		return "", false
+func (s *Service) setFriendToken(ctx context.Context, creatorUserID string, inviteID int64, token string) {
+	if err := s.tokens.SetFriendToken(ctx, creatorUserID, inviteID, token); err != nil {
+		log.ZWarn(ctx, "qr cache friend invite token failed", err, "inviteID", inviteID)
 	}
-	return v.token, true
 }
 
-func (c *tokenCache) set(creatorUserID string, inviteID int64, token string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.tokens[creatorUserID] = cachedToken{inviteID: inviteID, token: token}
-}
-
-func (c *tokenCache) delete(creatorUserID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.tokens, creatorUserID)
+func (s *Service) deleteFriendToken(ctx context.Context, creatorUserID string) {
+	if err := s.tokens.DeleteFriendToken(ctx, creatorUserID); err != nil {
+		log.ZWarn(ctx, "qr delete cached friend invite token failed", err, "creatorUserID", creatorUserID)
+	}
 }
 
 func (s *Service) uri(token string) string {
@@ -273,7 +144,7 @@ func (s *Service) newInvite(creatorID, targetID string, inviteType model.InviteT
 	return token, invite, nil
 }
 
-// CreateFriendInvite 创建当前登录用户的个人好友邀请；已有有效个人邀请时复用。
+// CreateFriendInvite 创建当前登录用户的个人好友邀请；已有有效个人邀请且缓存命中时复用。
 func (s *Service) CreateFriendInvite(ctx context.Context, creatorUserID string) (*CreateInviteResult, error) {
 	if creatorUserID == "" {
 		return nil, servererrs.ErrArgs.WrapMsg("creatorUserID is empty")
@@ -291,10 +162,13 @@ func (s *Service) CreateFriendInvite(ctx context.Context, creatorUserID string) 
 		return nil, err
 	}
 	if reused {
-		if cached, ok := s.tokens.get(creatorUserID, created.ID); ok {
-			return &CreateInviteResult{Token: cached, URI: s.uri(cached), Invite: created, Reused: true}, nil
+		cachedID, cachedToken, ok, cacheErr := s.tokens.GetFriendToken(ctx, creatorUserID)
+		if cacheErr != nil {
+			log.ZWarn(ctx, "qr read cached friend invite token failed", cacheErr, "inviteID", created.ID)
+		} else if ok && cachedID == created.ID {
+			return &CreateInviteResult{Token: cachedToken, URI: s.uri(cachedToken), Invite: created, Reused: true}, nil
 		}
-		// 进程重启后无法从摘要还原原始 Token：撤销旧凭证并轮换，保证本次返回可用 Token。
+		// 缓存缺失时无法从摘要还原原始 Token：撤销旧凭证并轮换，保证本次返回可用 Token。
 		newToken, newInvite, err := s.newInvite(creatorUserID, creatorUserID, model.InviteTypeFriend, 0, 0, false, nowMs)
 		if err != nil {
 			return nil, err
@@ -303,10 +177,10 @@ func (s *Service) CreateFriendInvite(ctx context.Context, creatorUserID string) 
 		if err != nil {
 			return nil, err
 		}
-		s.tokens.set(creatorUserID, newInvite.ID, newToken)
+		s.setFriendToken(ctx, creatorUserID, newInvite.ID, newToken)
 		return &CreateInviteResult{Token: newToken, URI: s.uri(newToken), Invite: newInvite, RevokedOld: revoked}, nil
 	}
-	s.tokens.set(creatorUserID, created.ID, token)
+	s.setFriendToken(ctx, creatorUserID, created.ID, token)
 	return &CreateInviteResult{Token: token, URI: s.uri(token), Invite: created}, nil
 }
 
@@ -327,7 +201,7 @@ func (s *Service) RefreshFriendInvite(ctx context.Context, creatorUserID string)
 	if err != nil {
 		return nil, err
 	}
-	s.tokens.set(creatorUserID, invite.ID, token)
+	s.setFriendToken(ctx, creatorUserID, invite.ID, token)
 	return &CreateInviteResult{Token: token, URI: s.uri(token), Invite: invite, RevokedOld: revoked}, nil
 }
 
@@ -337,7 +211,6 @@ func (s *Service) ResolveInvite(ctx context.Context, rawToken string) (*ResolveR
 	if err != nil {
 		return nil, err
 	}
-	nowMs := s.opts.nowMs()
 	res := &ResolveResult{
 		InviteType:       inv.InviteType,
 		ApprovalRequired: inv.ApprovalRequired,
@@ -360,9 +233,6 @@ func (s *Service) ResolveInvite(ctx context.Context, rawToken string) (*ResolveR
 		}
 		if profile.Status == constant.GroupStatusDismissed {
 			return nil, servererrs.ErrDismissedAlready.Wrap()
-		}
-		if inv.IsExpired(nowMs) {
-			return nil, servererrs.ErrInviteExpired.Wrap()
 		}
 		res.Group = profile
 		res.ApprovalRequired = inv.ApprovalRequired || profile.NeedVerification != constant.Directly
@@ -403,7 +273,7 @@ func (s *Service) RevokeInvite(ctx context.Context, creatorUserID string, invite
 		return err
 	}
 	if inv.InviteType == model.InviteTypeFriend && inv.TargetID == creatorUserID {
-		s.tokens.delete(creatorUserID)
+		s.deleteFriendToken(ctx, creatorUserID)
 	}
 	return nil
 }
@@ -429,7 +299,7 @@ func (s *Service) GetInviteList(ctx context.Context, creatorUserID string, in Li
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	filter := repository.ListFilter{
+	filter := database.InviteListFilter{
 		CreatorUserID: creatorUserID,
 		InviteType:    in.InviteType,
 		Status:        in.Status,

@@ -42,12 +42,12 @@
 | `internal/msggateway/` | WS 连接管理、上下行消息编解码、心跳、多端登录 |
 | `internal/msgtransfer/` | Kafka 消费、批处理、PostgreSQL/Redis 写入 |
 | `internal/push/` | 推送路由、在线推送、离线推送 provider |
-| `internal/rpc/` | 各独立 RPC 的业务实现（auth/user/friend/group/conversation/msg/third） |
-| `internal/qr/` | QR 邀请凭证模块：HTTP `/qr/*`、gRPC 服务/客户端、业务编排、PostgreSQL 仓储与协议（详见 [`internal/qr/README.md`](../internal/qr/README.md)） |
+| `internal/rpc/` | 各独立 RPC 的业务实现（auth/user/friend/group/conversation/msg/third/qr） |
+| `internal/api/qr.go` | QR HTTP `/qr/*` 入口，直接通过 `pbqr.QRClient` 调用 `aim-rpc-qr` |
 | `internal/crontask/` | 定时任务 |
 | `pkg/common/` | 配置、日志、错误码、静态服务发现、上下文工具 |
 | `pkg/mq/` | Kafka 生产者/消费者封装 |
-| `pkg/common/storage/` | PostgreSQL（`database/pg`）/ Redis / RustFS(S3) 访问层 |
+| `pkg/common/storage/` | PostgreSQL（`database/pg`）/ Redis / RustFS(S3) 访问层，包含 QR 邀请凭证模型、仓储与 Token 缓存 |
 
 ## 3. 关键改造（AIM 基线已包含）
 
@@ -70,9 +70,9 @@
    - 新增 `pkg/common/storage/database/pg`（DAO + 事务 + 迁移 SQL），消息以 `messages` 行存储，Seq 水位存于 `seq_conversations`，离线消息与历史消息查询均为 SQL。
 7. **QR 邀请凭证模块独立进程**（`036d098`）
    - 协议：`third_party/aim-protocol/qr/qr.proto`（服务 `aim.qr.QR`）；进程入口：`cmd/aim-rpc/aim-rpc-qr`，默认端口 10340。
-   - 代码：`internal/qr/` 按 `handler / rpc / service / repository / model / protocol` 分层；网关 `/qr/*` 仅通过 `pkg/rpcli.NewQRClient` 调用。
-   - 存储：迁移 `0015_qr_invite.sql` 新增 `im_invite_code`、`im_invite_usage`（及预留的 `im_group_ban`）；数据库只存 `SHA256(token)`。
-   - 一致性：PG 事务内原子预占次数 + 跨 RPC 失败退款补偿；个人邀请 Token 复用缓存位于 `aim-rpc-qr` 进程内（默认单实例部署）。
+   - 代码：`internal/rpc/qr/` 按 RPC 模块组织（`qr.go / service / friend / group / adapters / protocol`）；`internal/api/qr.go` 直接通过 `pbqr.QRClient` 调用；存储模型/仓储位于 `pkg/common/storage/{model,database,database/pg}`，Token 缓存位于 `pkg/common/storage/cache/{,redis}`。
+   - 存储：迁移 `0015_qr_invite.sql` 新增 `im_invite_code`、`im_invite_usage`（及预留的 `im_group_ban`）；数据库只存 `SHA256(token)`；共享 PostgreSQL 连接池与事务封装。
+   - 一致性：PG 事务内原子预占次数 + 跨 RPC 失败退款补偿；个人邀请 Token 复用缓存在既有 Redis 中（多实例共享、重启不丢失，Redis 异常时降级为轮换）。
 
 ## 4. 尚未实现 / 不在本基线
 

@@ -401,7 +401,7 @@ POST /object/initiate_form_data
 
 ## 10. QR 邀请接口
 
-QR 邀请凭证由独立 RPC 服务 `aim-rpc-qr`（服务名 `qr`，默认 gRPC 端口 10340）提供，网关提供 `/qr/*` HTTP 接口。模块详情、数据表与并发语义见 [`internal/qr/README.md`](../internal/qr/README.md)。
+QR 邀请凭证由独立 RPC 服务 `aim-rpc-qr`（服务名 `qr`，默认 gRPC 端口 10340）提供，网关提供 `/qr/*` HTTP 接口。模块详情、数据表与并发语义见 [`internal/rpc/qr/README.md`](../internal/rpc/qr/README.md)。
 
 ### 10.1 接口一览
 

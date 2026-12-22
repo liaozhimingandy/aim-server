@@ -3,7 +3,7 @@ package cmd
 import (
 	"context"
 
-	"aim/aim-server/internal/qr/rpc"
+	"aim/aim-server/internal/rpc/qr"
 	"aim/aim-server/pkg/common/startrpc"
 	"aim/aim-server/pkg/common/storage/versionctx"
 	"aim/aim-server/version"
@@ -16,14 +16,15 @@ type QRRpcCmd struct {
 	*RootCmd
 	ctx       context.Context
 	configMap map[string]any
-	qrConfig  *rpc.Config
+	qrConfig  *qr.Config
 }
 
 func NewQRRpcCmd() *QRRpcCmd {
-	var qrConfig rpc.Config
+	var qrConfig qr.Config
 	ret := &QRRpcCmd{qrConfig: &qrConfig}
 	ret.configMap = map[string]any{
 		AimRPCQRCfgFileName:     &qrConfig.RpcConfig,
+		RedisConfigFileName:     &qrConfig.RedisConfig,
 		PostgresConfigFileName:  &qrConfig.PostgresConfig,
 		ShareFileName:           &qrConfig.Share,
 		DiscoveryConfigFilename: &qrConfig.Discovery,
@@ -45,5 +46,5 @@ func (q *QRRpcCmd) runE() error {
 		q.qrConfig.RpcConfig.RPC.RegisterIP, q.qrConfig.RpcConfig.RPC.AutoSetPorts, q.qrConfig.RpcConfig.RPC.Ports,
 		q.Index(), q.qrConfig.Share.RpcRegisterName.QR, &q.qrConfig.Share, q.qrConfig,
 		nil,
-		rpc.Start, versionctx.EnableVersionCtx())
+		qr.Start, versionctx.EnableVersionCtx())
 }

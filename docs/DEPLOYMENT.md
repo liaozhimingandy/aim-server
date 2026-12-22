@@ -53,7 +53,7 @@ $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
 
 ## 4. RPC 单容器部署
 
-目录：`deploy/aim-rpc-consolidation/`（覆盖七个基础 RPC 的历史单容器方案；`aim-rpc-qr` 作为独立进程由 `start-config.yml` / 各自部署单元拉起，模块说明见 [`internal/qr/README.md`](../internal/qr/README.md)）。
+目录：`deploy/aim-rpc-consolidation/`（覆盖七个基础 RPC 的历史单容器方案；`aim-rpc-qr` 作为独立进程由 `start-config.yml` / 各自部署单元拉起，模块说明见 [`internal/rpc/qr/README.md`](../internal/rpc/qr/README.md)）。
 
 | 文件 | 作用 |
 | --- | --- |

@@ -34,7 +34,7 @@
 - 对外仅发布 10402–10408，服务名与 gRPC 接口不变。
 - 健康检查逐服务探测，任一必要 RPC 失败即整体 unhealthy。
 
-> 当前基线还包含独立的 `aim-rpc-qr`（`qr`，默认 10340），由 `start-config.yml` 单独拉起；QR 模块架构、HTTP/gRPC 接口与错误码详见 [`internal/qr/README.md`](../internal/qr/README.md)。
+> 当前基线还包含独立的 `aim-rpc-qr`（`qr`，默认 10340），由 `start-config.yml` 单独拉起；QR 模块架构、HTTP/gRPC 接口与错误码详见 [`internal/rpc/qr/README.md`](../internal/rpc/qr/README.md)。
 
 ## 服务发现
 

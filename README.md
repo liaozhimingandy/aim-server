@@ -73,7 +73,7 @@ scripts/ci/              CI 构建脚本
 - `docs/SERVICE_CATALOG.md` — 服务、端口、依赖
 - `docs/MESSAGE_FLOW.md` — 消息写入、投递、消费链路
 - `docs/CONFIGURATION.md` — 配置项与静态服务发现
-- `internal/qr/README.md` — QR 邀请凭证模块（架构、HTTP/gRPC 接口、数据表、并发与测试）
+- `internal/rpc/qr/README.md` — QR 邀请凭证模块（架构、HTTP/gRPC 接口、数据表、并发与测试）
 - `docs/TESTING.md` — 构建与测试方法
 - `docs/PROJECT_INDEPENDENCE.md` — 项目独立性说明
 - `docs/LEGAL_AND_LICENSES.md` — 许可证与义务

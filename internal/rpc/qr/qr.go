@@ -1,19 +1,19 @@
-package rpc
+package qr
 
 import (
 	"context"
 
-	"aim/aim-server/internal/qr/model"
-	"aim/aim-server/internal/qr/repository"
-	"aim/aim-server/internal/qr/service"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/cache/redis"
 	"aim/aim-server/pkg/common/storage/database/pg"
+	"aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/rpcli"
 
 	pbgroup "github.com/aim-im/aim-protocol/group"
 	pbqr "github.com/aim-im/aim-protocol/qr"
 	"github.com/aim-im/aim-protocol/relation"
+	"github.com/aim-im/aim-tools/db/redisutil"
 	"github.com/aim-im/aim-tools/discovery"
 	"github.com/aim-im/aim-tools/mcontext"
 	"google.golang.org/grpc"
@@ -22,24 +22,29 @@ import (
 // Config 是独立 aim-rpc-qr 进程配置。
 type Config struct {
 	RpcConfig      config.QR
+	RedisConfig    config.Redis
 	PostgresConfig config.Postgres
 	Share          config.Share
 	Discovery      config.Discovery
 }
 
-// Server 实现 aim.qr.QR gRPC 服务，内部复用好友/群组/用户 RPC 与 PostgreSQL。
+// Server 实现 aim.qr.QR gRPC 服务，内部复用好友/群组/用户 RPC、共享 PostgreSQL 与 Redis。
 type Server struct {
 	pbqr.UnimplementedQRServer
-	svc *service.Service
+	svc *Service
 }
 
-func NewServer(svc *service.Service) *Server {
+func NewServer(svc *Service) *Server {
 	return &Server{svc: svc}
 }
 
 // Start 装配 QR RPC 服务并注册到 gRPC Server。
 func Start(ctx context.Context, cfg *Config, client discovery.SvcDiscoveryRegistry, server *grpc.Server) error {
 	pgdb, err := pg.OpenShared(ctx, cfg.PostgresConfig)
+	if err != nil {
+		return err
+	}
+	rdb, err := redisutil.NewRedisClient(ctx, cfg.RedisConfig.Build())
 	if err != nil {
 		return err
 	}
@@ -56,10 +61,11 @@ func Start(ctx context.Context, cfg *Config, client discovery.SvcDiscoveryRegist
 		return err
 	}
 
-	repo := repository.NewPostgresInviteRepository(pgdb)
-	friends := service.NewGRPCFriendService(relation.NewFriendClient(friendConn), rpcli.NewUserClient(userConn))
-	groups := service.NewGRPCGroupService(pbgroup.NewGroupClient(groupConn), repo)
-	svc := service.NewService(repo, friends, groups, service.OptionsFromEnv(service.Options{}))
+	inviteDB := pg.NewInvite(pgdb)
+	friends := NewGRPCFriendService(relation.NewFriendClient(friendConn), rpcli.NewUserClient(userConn))
+	groups := NewGRPCGroupService(pbgroup.NewGroupClient(groupConn), inviteDB)
+	opts := OptionsFromEnv(Options{TokenCache: redis.NewQRInviteTokenCache(rdb)})
+	svc := NewService(inviteDB, friends, groups, opts)
 	pbqr.RegisterQRServer(server, NewServer(svc))
 	return nil
 }
@@ -101,7 +107,7 @@ func (s *Server) CreateGroupInvite(ctx context.Context, req *pbqr.CreateGroupInv
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.svc.CreateGroupInvite(ctx, userID, service.CreateGroupInviteInput{
+	res, err := s.svc.CreateGroupInvite(ctx, userID, CreateGroupInviteInput{
 		GroupID:          req.GroupId,
 		ExpireAt:         req.ExpireAt,
 		ExpireSeconds:    req.ExpireSeconds,
@@ -162,7 +168,7 @@ func (s *Server) GetInviteList(ctx context.Context, req *pbqr.GetInviteListReq) 
 	if err != nil {
 		return nil, err
 	}
-	in := service.ListInvitesInput{Page: int(req.Page), PageSize: int(req.PageSize)}
+	in := ListInvitesInput{Page: int(req.Page), PageSize: int(req.PageSize)}
 	if req.InviteType != 0 {
 		t := model.InviteType(req.InviteType)
 		in.InviteType = &t

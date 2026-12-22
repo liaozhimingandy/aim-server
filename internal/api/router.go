@@ -22,10 +22,10 @@ import (
 
 	"github.com/gin-contrib/gzip"
 
-	"aim/aim-server/internal/qr"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
 	"github.com/aim-im/aim-protocol/constant"
+	pbqr "github.com/aim-im/aim-protocol/qr"
 	"github.com/aim-im/aim-tools/apiresp"
 	"github.com/aim-im/aim-tools/discovery"
 	"github.com/aim-im/aim-tools/log"
@@ -247,13 +247,17 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 	}
 
 	// QR 邀请凭证模块：通过独立 aim-rpc-qr 进程提供的 gRPC 接口处理。
-	if qrMod, err := qr.NewModule(qr.Dependencies{
-		Client: rpcli.NewQRClient(qrConn),
-	}); err != nil {
-		log.ZWarn(ctx, "qr module disabled", err)
-	} else {
+	{
+		qrAPI := NewQRApi(pbqr.NewQRClient(qrConn))
 		qrGroup := r.Group("/qr")
-		qrMod.RegisterRoutes(qrGroup)
+		qrGroup.POST("/friend/create", qrAPI.CreateFriendInvite)
+		qrGroup.POST("/friend/refresh", qrAPI.RefreshFriendInvite)
+		qrGroup.POST("/group/create", qrAPI.CreateGroupInvite)
+		qrGroup.POST("/resolve", qrAPI.ResolveInvite)
+		qrGroup.POST("/friend/accept", qrAPI.AcceptFriendInvite)
+		qrGroup.POST("/group/accept", qrAPI.AcceptGroupInvite)
+		qrGroup.POST("/revoke", qrAPI.RevokeInvite)
+		qrGroup.GET("/list", qrAPI.GetInviteList)
 	}
 
 	// Third service

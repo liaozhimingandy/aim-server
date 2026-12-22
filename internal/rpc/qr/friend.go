@@ -1,13 +1,13 @@
-package service
+package qr
 
 import (
 	"context"
 	"errors"
 	"fmt"
 
-	"aim/aim-server/internal/qr/model"
-	"aim/aim-server/internal/qr/protocol"
+	"aim/aim-server/internal/rpc/qr/protocol"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/model"
 
 	"github.com/aim-im/aim-tools/log"
 )

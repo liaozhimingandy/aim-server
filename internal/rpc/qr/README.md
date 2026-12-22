@@ -1,37 +1,44 @@
 # QR 邀请凭证模块
 
-`internal/qr` 是 AIM Server 的业务模块，提供好友/群组二维码邀请凭证的创建、解析、接受、撤销与列表能力。模块同时包含：
+`internal/rpc/qr` 是 AIM Server 的 QR 邀请凭证 RPC 模块，提供好友/群组二维码邀请凭证的创建、解析、接受、撤销与列表能力。模块按现有 `user / group` 等 RPC 的目录约定组织：
 
-- 独立 gRPC 服务进程 `aim-rpc-qr`（与 `friend`、`group` 等 RPC 进程同级）。
-- `aim-api` 网关中的 `/qr/*` HTTP 路由与 gRPC 客户端适配。
-- PostgreSQL 仓储、邀请凭证协议与业务协调逻辑。
+- `internal/rpc/qr`：独立 gRPC 服务 `aim-rpc-qr` 的业务实现、好友/群组 RPC 适配与邀请凭证据。
+- `internal/api/qr.go`：`aim-api` 网关中的 `/qr/*` HTTP 路由，直接通过 `pbqr.QRClient` 调用 gRPC。
+- `pkg/common/storage/{model,database,database/pg}`：邀请凭证模型、数据访问接口与 PostgreSQL 实现，复用共享连接池和事务封装。
+- `pkg/common/storage/{cache,cache/redis,cache/cachekey}`：个人邀请明文 Token 缓存，生产环境使用既有 Redis，多实例共享且重启不丢失。
 
 > 网关不直接访问 QR 数据库，也不在 `aim-api` 进程内执行业务；所有 QR 请求均通过 gRPC 调用 `aim-rpc-qr`。协议定义位于 `third_party/aim-protocol/qr/qr.proto`。
 
 ## 1. 模块目录
 
 ```text
-internal/qr/
+internal/rpc/qr/
 ├── README.md                 # 本文档
-├── module.go                 # 网关 HTTP 模块装配（/qr/* 路由）
-├── errors.go                 # 错误变量别名（集中定义在 servererrs）
-├── handler/                  # Gin HTTP Handler 与 InviteService 契约
-├── model/                    # 邀请凭证、使用记录、枚举类型
-├── protocol/                 # Token 生成/哈希、邀请链接解析
-├── repository/               # PostgreSQL 仓储与事务/锁实现
-├── rpc/                      # gRPC Server 装配、Client 适配与协议转换
-└── service/                  # 业务编排：好友申请、入群、次数预占与补偿
+├── qr.go                     # RPC 服务装配、配置、gRPC 方法
+├── options.go                # Options、业务契约与公开资料类型
+├── service.go                # 凭证创建/解析/撤销/列表与补偿逻辑
+├── friend.go                 # 好友邀请接受流程
+├── group.go                  # 群邀请创建与接受流程
+├── adapters.go               # 复用 friend/user/group gRPC 的适配器
+├── convert.go                # 内部模型与 protobuf 转换
+├── token_store.go            # 无 Redis 时的进程内 Token 缓存兜底
+└── protocol/                 # Token 生成/哈希、邀请链接解析
 ```
 
 相关外部位置：
 
 | 位置 | 作用 |
 | --- | --- |
+| `internal/api/qr.go` | 网关侧 `QRApi`，直接调用 `pbqr.QRClient` |
 | `cmd/aim-rpc/aim-rpc-qr/` | 独立 RPC 进程入口 |
 | `pkg/common/cmd/qr.go` | `aim-rpc-qr` 启动命令与配置加载 |
 | `pkg/rpcli/qr.go` | 网关侧 QR gRPC 客户端构造 |
 | `third_party/aim-protocol/qr/` | protobuf 协议定义与生成代码 |
-| `config/aim-rpc-qr.yml` | RPC / Prometheus 端口配置 |
+| `pkg/common/storage/model/qr.go` | `InviteCode`、`InviteUsage` 与枚举 |
+| `pkg/common/storage/database/qr.go` | `database.Invite` 存储接口 |
+| `pkg/common/storage/database/pg/qr.go` | PostgreSQL 实现与事务/咨询锁 |
+| `pkg/common/storage/cache/qr.go`、`cache/redis/qr.go` | Token 缓存接口与 Redis 实现 |
+| `config/aim-rpc-qr.yml` | RPC / Prometheus 端口配置（Redis/PostgreSQL 复用共享配置） |
 | `pkg/common/storage/database/pg/migrations/0015_qr_invite.sql` | 数据表迁移 |
 | `pkg/common/servererrs/code.go`、`qr.go` | 错误码 1901–1910 与错误实例 |
 
@@ -41,14 +48,15 @@ internal/qr/
 HTTP 客户端
    │  token 头 + operationID 头（POST）/ token 头（GET）
    ▼
-aim-api (/qr/*)
-   │  Gin 鉴权中间件 → handler → rpc.Client（gRPC metadata 透传 operationID/opUserID/platform）
+aim-api (/qr/*，internal/api/qr.go)
+   │  Gin 鉴权中间件 → QRApi → pbqr.QRClient（gRPC metadata 透传 operationID/opUserID/platform）
    ▼
 aim-rpc-qr（独立进程，gRPC :10340）
-   │  rpc.Server → service.Service
+   │  qr.Server → qr.Service
    ├── friend/group gRPC ──▶ aim-rpc-friend / aim-rpc-group（好友关系与入群）
    ├── user gRPC ──────────▶ aim-rpc-user（公开资料）
-   └── PostgreSQL ─────────▶ im_invite_code / im_invite_usage
+   ├── PostgreSQL ─────────▶ 共享连接池 + 事务封装：im_invite_code / im_invite_usage
+   └── Redis ──────────────▶ 个人邀请明文 Token 缓存（多实例共享）
 ```
 
 - 服务发现在 `config/discovery.yml` 中以 `qr` 为键指向 `aim-rpc-qr` 地址；`share.yml` 的 `rpcRegisterName.qr` 必须为 `qr`。
@@ -131,7 +139,7 @@ aim-rpc-qr（独立进程，gRPC :10340）
 
 - 个人邀请默认永久有效、无限次数、无需审核。
 - 创建/刷新返回值中的 `token` 是唯一一次由接口返回明文 Token 的时机，客户端应缓存展示二维码。
-- 同一创建者有有效个人邀请时：进程内缓存命中则复用原 Token（`reused: true`）；服务重启或缓存缺失时会撤销旧邀请并轮换生成新 Token（`revoked_old` 为撤销数量）。
+- 同一创建者有有效个人邀请时：Redis 缓存命中则复用原 Token（`reused: true`）；缓存缺失（如 Redis 被清空）时会撤销旧邀请并轮换生成新 Token（`revoked_old` 为撤销数量）。
 
 ### 4.3 创建群邀请
 
@@ -258,7 +266,7 @@ aim-rpc-qr（独立进程，gRPC :10340）
 | `RevokeInvite` | 撤销邀请 |
 | `GetInviteList` | 分页查询邀请列表 |
 
-请求不重复携带操作人 ID，除 `ResolveInvite` 外均从 gRPC metadata 中的 `opUserID` 取得当前登录用户；所有调用均需 `operationID`。网关的 `pkg/rpcli.NewQRClient` 与 `internal/qr/rpc.Client` 负责在调用前补齐上下文。
+请求不重复携带操作人 ID，除 `ResolveInvite` 外均从 gRPC metadata 中的 `opUserID` 取得当前登录用户；所有调用均需 `operationID`。网关 `internal/api/qr.go` 直接把 `*gin.Context`（携带 `operationID/opUserID/platform`）传给 `pbqr.QRClient`，由 gRPC Client Interceptor 透传 metadata；`pkg/rpcli.NewQRClient` 仅封装连接。
 
 ## 6. 数据库设计
 
@@ -304,13 +312,13 @@ aim-rpc-qr（独立进程，gRPC :10340）
 并发控制：
 
 - 个人邀请创建/刷新使用 PostgreSQL 事务级咨询锁（`pg_advisory_xact_lock(hashtextextended(...))`）跨实例串行化。
-- 同一群入群、同一好友接受请求在 `aim-rpc-qr` 进程内通过互斥锁避免并发重复扣次数/重复申请。
-- 进程内 `tokenCache` 仅保存个人邀请的明文 Token 用于复用展示，不落库、不跨实例共享。
-- 当前默认按单实例 `aim-rpc-qr` 部署设计；如果后续要多实例部署，需将个人邀请 Token 复用缓存与接受锁迁移到 Redis/分布式锁，否则不同实例可能轮换个人邀请 Token。
+- 个人邀请明文 Token 缓存在 Redis（key `QR_FRIEND_TOKEN:{creatorUserID}`），支持多实例共享与服务重启后复用；Redis 异常时读写降级为缓存未命中并记录日志，不影响本次返回可用 Token。未配置缓存时（单元测试）使用进程内内存实现。
+- 同一群入群、同一好友接受请求在 `aim-rpc-qr` 进程内通过互斥锁减少重复并发；次数扣减与退还本身由 PostgreSQL `SELECT ... FOR UPDATE` 事务保证跨实例原子性。
+- 群成员数直接复用 `GetGroupPublicInfo` 返回的 `MemberCount`，避免额外的群组 RPC 往返。
 
 ## 8. 错误码
 
-QR 专用错误码定义在 `pkg/common/servererrs/code.go`，实例在 `pkg/common/servererrs/qr.go`，模块内通过 `internal/qr/errors.go` 别名导出。
+QR 专用错误码定义在 `pkg/common/servererrs/code.go`，实例在 `pkg/common/servererrs/qr.go`，业务代码直接复用 `servererrs` 中的错误实例。
 
 | 错误码 | 错误名 | 场景 |
 | --- | --- | --- |
@@ -359,7 +367,7 @@ prometheus:
 | `AIM_QR_MAX_GROUP_MEMBERS` | `500` | 二维码入群校验的群成员上限 |
 | `AIMENV_POSTGRES_*` | `postgres.yml` | 通过 `pkg/common/config/postgres_env.go` 覆盖数据库配置 |
 
-数据库连接使用与其它服务相同的 `postgres.yml`；`migrateOnStart: true` 时启动会执行 `0015_qr_invite.sql`（幂等校验 checksum，已应用迁移不可修改）。
+数据库连接复用共享 `postgres.yml`（`pg.OpenShared`）与 `database/pg` 事务封装；Token 缓存复用共享 `redis.yml`（`redisutil.NewRedisClient`）。`migrateOnStart: true` 时启动会执行 `0015_qr_invite.sql`（幂等校验 checksum，已应用迁移不可修改）。
 
 ### 9.2 进程启停
 
@@ -378,13 +386,13 @@ prometheus:
 ```bash
 export PATH="<go bin>:$PATH"
 export AIM_PG_DSN="postgres://aim:aim123@127.0.0.1:15432/aim?sslmode=disable"
-go test -p 2 ./internal/qr/... ./internal/api -count=1
+go test -p 2 ./internal/rpc/qr/... ./internal/api -count=1
 ```
 
 覆盖内容：
 
-- `internal/qr/protocol`：Token 生成/格式/哈希、非法 Token、邀请 URI 解析。
-- `internal/qr/service`：真实 PostgreSQL 事务与并发测试（个人邀请复用与重启轮换、刷新/撤销/过期、次数限制与退款、群权限与审核、群满/封禁、并发抢次数、好友/入群重复提交、列表/撤销、HTTP Handler 全链路、HTTP → gRPC → Service → PostgreSQL 全链路与错误码透传）。
+- `internal/rpc/qr/protocol`：Token 生成/格式/哈希、非法 Token、邀请 URI 解析。
+- `internal/rpc/qr`：真实 PostgreSQL 事务与并发测试（个人邀请复用与缓存缺失轮换、刷新/撤销/过期、次数限制与退款、群权限与审核、群满/封禁、并发抢次数、好友/入群重复提交、列表/撤销），以及 HTTP `QRApi` → gRPC → `qr.Server` → `qr.Service` → PostgreSQL 全链路与错误码透传。
 - `internal/api`：GET `/qr/list` 鉴权与 `operationID` 注入回归测试。
 
 ## 11. 相关文档

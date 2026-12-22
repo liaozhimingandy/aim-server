@@ -1,13 +1,13 @@
-package service
+package qr
 
 import (
 	"context"
 	"errors"
 	"fmt"
 
-	"aim/aim-server/internal/qr/model"
-	"aim/aim-server/internal/qr/protocol"
+	"aim/aim-server/internal/rpc/qr/protocol"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/model"
 
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/log"
@@ -91,7 +91,7 @@ func (s *Service) AcceptGroupInvite(ctx context.Context, viewerUserID, rawToken,
 	}
 	actx := withOperator(ctx, viewerUserID)
 
-	// 同一群在单 API 进程内串行校验与入群，避免并发下重复加入或超过成员上限。
+	// 同一群在单进程内串行校验与入群，减少并发下重复加入或超过成员上限。
 	unlock := s.lockGroup(groupID)
 	defer unlock()
 
@@ -112,11 +112,8 @@ func (s *Service) AcceptGroupInvite(ctx context.Context, viewerUserID, rawToken,
 	} else if banned {
 		return nil, servererrs.ErrGroupMemberBanned.Wrap()
 	}
-	count, err := s.groups.GetGroupMemberCount(actx, groupID)
-	if err != nil {
-		return nil, err
-	}
-	if count >= s.opts.maxGroupMembers() {
+	// 复用 GetGroupPublicInfo 返回的 MemberCount，避免重复调用群组 RPC。
+	if profile.MemberCount >= s.opts.maxGroupMembers() {
 		return nil, servererrs.ErrGroupFull.Wrap()
 	}
 

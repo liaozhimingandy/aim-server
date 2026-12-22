@@ -1,4 +1,4 @@
-package service
+package qr
 
 import (
 	"context"
@@ -12,11 +12,6 @@ import (
 	pbgroup "github.com/aim-im/aim-protocol/group"
 	"github.com/aim-im/aim-protocol/relation"
 )
-
-// GroupBanChecker 群封禁查询接口，由 PostgreSQL 仓储实现。
-type GroupBanChecker interface {
-	IsGroupBanned(ctx context.Context, groupID, userID string) (bool, error)
-}
 
 // GRPCFriendService 通过既有好友/用户 gRPC 服务实现 FriendService，不重复实现业务。
 type GRPCFriendService struct {
@@ -84,7 +79,7 @@ func (g *GRPCFriendService) ApplyToAddFriend(ctx context.Context, fromUserID, to
 	return err
 }
 
-// GRPCGroupService 通过既有群组 gRPC 服务实现 GroupService。
+// GRPCGroupService 通过既有群组 gRPC 服务与共享存储实现 GroupService。
 type GRPCGroupService struct {
 	client pbgroup.GroupClient
 	bans   GroupBanChecker
@@ -137,14 +132,6 @@ func (g *GRPCGroupService) GetGroupMemberRole(ctx context.Context, groupID, user
 		}
 	}
 	return 0, false, nil
-}
-
-func (g *GRPCGroupService) GetGroupMemberCount(ctx context.Context, groupID string) (int, error) {
-	profile, err := g.GetGroupPublicInfo(ctx, groupID)
-	if err != nil {
-		return 0, err
-	}
-	return profile.MemberCount, nil
 }
 
 func (g *GRPCGroupService) IsGroupMember(ctx context.Context, groupID, userID string) (bool, error) {

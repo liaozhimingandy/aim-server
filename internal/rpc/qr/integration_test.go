@@ -1,4 +1,4 @@
-package service_test
+package qr_test
 
 import (
 	"bytes"
@@ -14,16 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"aim/aim-server/internal/qr/handler"
-	"aim/aim-server/internal/qr/model"
-	"aim/aim-server/internal/qr/protocol"
-	"aim/aim-server/internal/qr/repository"
-	"aim/aim-server/internal/qr/service"
+	"aim/aim-server/internal/rpc/qr"
+	"aim/aim-server/internal/rpc/qr/protocol"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/database"
 	pgdb "aim/aim-server/pkg/common/storage/database/pg"
+	model "aim/aim-server/pkg/common/storage/model"
 
 	"github.com/aim-im/aim-protocol/constant"
-	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -80,7 +78,7 @@ func openQRTestDB(t *testing.T) *pgdb.DB {
 
 type fakeFriendService struct {
 	mu         sync.Mutex
-	users      map[string]*service.UserProfile
+	users      map[string]*qr.UserProfile
 	friends    map[string]bool
 	blacks     map[string]bool
 	pending    map[string]bool
@@ -90,7 +88,7 @@ type fakeFriendService struct {
 
 func newFakeFriendService() *fakeFriendService {
 	return &fakeFriendService{
-		users:   map[string]*service.UserProfile{},
+		users:   map[string]*qr.UserProfile{},
 		friends: map[string]bool{},
 		blacks:  map[string]bool{},
 		pending: map[string]bool{},
@@ -99,7 +97,7 @@ func newFakeFriendService() *fakeFriendService {
 
 func pairKey(a, b string) string { return a + "|" + b }
 
-func (f *fakeFriendService) GetUserPublicInfo(ctx context.Context, userID string) (*service.UserProfile, error) {
+func (f *fakeFriendService) GetUserPublicInfo(ctx context.Context, userID string) (*qr.UserProfile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u, ok := f.users[userID]
@@ -146,7 +144,7 @@ func (f *fakeFriendService) ApplyToAddFriend(ctx context.Context, from, to, msg,
 
 type fakeGroupService struct {
 	mu             sync.Mutex
-	groups         map[string]*service.GroupProfile
+	groups         map[string]*qr.GroupProfile
 	members        map[string]map[string]int32
 	banned         map[string]bool
 	pending        map[string]bool
@@ -160,7 +158,7 @@ type fakeGroupService struct {
 
 func newFakeGroupService() *fakeGroupService {
 	return &fakeGroupService{
-		groups:  map[string]*service.GroupProfile{},
+		groups:  map[string]*qr.GroupProfile{},
 		members: map[string]map[string]int32{},
 		banned:  map[string]bool{},
 		pending: map[string]bool{},
@@ -170,7 +168,7 @@ func newFakeGroupService() *fakeGroupService {
 func (g *fakeGroupService) addGroup(id, name string, needVerification int32, owner string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.groups[id] = &service.GroupProfile{
+	g.groups[id] = &qr.GroupProfile{
 		GroupID:          id,
 		GroupName:        name,
 		FaceURL:          "https://cdn/" + id + ".png",
@@ -192,7 +190,7 @@ func (g *fakeGroupService) setMember(groupID, userID string, role int32) {
 	g.members[groupID][userID] = role
 }
 
-func (g *fakeGroupService) GetGroupPublicInfo(ctx context.Context, groupID string) (*service.GroupProfile, error) {
+func (g *fakeGroupService) GetGroupPublicInfo(ctx context.Context, groupID string) (*qr.GroupProfile, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p, ok := g.groups[groupID]
@@ -234,7 +232,7 @@ func (g *fakeGroupService) IsGroupBanned(ctx context.Context, groupID, userID st
 	return g.banned[pairKey(groupID, userID)], nil
 }
 
-func (g *fakeGroupService) JoinGroup(ctx context.Context, userID, groupID, reqMsg, ex string, forceApproval bool) (*service.JoinGroupResult, error) {
+func (g *fakeGroupService) JoinGroup(ctx context.Context, userID, groupID, reqMsg, ex string, forceApproval bool) (*qr.JoinGroupResult, error) {
 	if g.joinHook != nil {
 		if err := g.joinHook(groupID, userID, forceApproval); err != nil {
 			return nil, err
@@ -263,15 +261,15 @@ func (g *fakeGroupService) JoinGroup(ctx context.Context, userID, groupID, reqMs
 	if g.onJoinSuccess != nil {
 		g.onJoinSuccess(groupID, userID, needApproval)
 	}
-	return &service.JoinGroupResult{NeedApproval: needApproval}, nil
+	return &qr.JoinGroupResult{NeedApproval: needApproval}, nil
 }
 
 type testEnv struct {
 	db      *pgdb.DB
-	repo    *repository.PostgresInviteRepository
+	repo    database.Invite
 	friends *fakeFriendService
 	groups  *fakeGroupService
-	svc     *service.Service
+	svc     *qr.Service
 	nowMs   int64
 }
 
@@ -280,14 +278,14 @@ func newTestEnv(t *testing.T) *testEnv {
 	db := openQRTestDB(t)
 	env := &testEnv{
 		db:      db,
-		repo:    repository.NewPostgresInviteRepository(db),
+		repo:    pgdb.NewInvite(db),
 		friends: newFakeFriendService(),
 		groups:  newFakeGroupService(),
 		nowMs:   time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC).UnixMilli(),
 	}
-	env.friends.users["alice"] = &service.UserProfile{UserID: "alice", Nickname: "Alice", FaceURL: "https://cdn/alice.png"}
-	env.friends.users["bob"] = &service.UserProfile{UserID: "bob", Nickname: "Bob", FaceURL: "https://cdn/bob.png"}
-	env.svc = service.NewService(env.repo, env.friends, env.groups, service.Options{
+	env.friends.users["alice"] = &qr.UserProfile{UserID: "alice", Nickname: "Alice", FaceURL: "https://cdn/alice.png"}
+	env.friends.users["bob"] = &qr.UserProfile{UserID: "bob", Nickname: "Bob", FaceURL: "https://cdn/bob.png"}
+	env.svc = qr.NewService(env.repo, env.friends, env.groups, qr.Options{
 		BaseURL:         "https://www.alsoapp.com",
 		MaxGroupMembers: 5,
 		Now:             func() time.Time { return time.UnixMilli(env.nowMs) },
@@ -393,7 +391,7 @@ func TestFriendInviteReuseAfterProcessRestartRotatesToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 模拟 API 进程重启：内存 Token 缓存丢失，但数据库仍存在有效个人邀请。
-	restarted := service.NewService(env.repo, env.friends, env.groups, service.Options{
+	restarted := qr.NewService(env.repo, env.friends, env.groups, qr.Options{
 		BaseURL:         "https://www.alsoapp.com",
 		MaxGroupMembers: 5,
 		Now:             func() time.Time { return time.UnixMilli(env.nowMs) },
@@ -482,7 +480,7 @@ func TestFriendInvitePrechecksAndRefreshRevokeExpire(t *testing.T) {
 
 	// 过期：群邀请可设置过期时间。
 	env.groups.addGroup("g-expire", "Expire Group", constant.AllNeedVerification, "alice")
-	groupInv, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{
+	groupInv, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{
 		GroupID: "g-expire", ExpireSeconds: 60, UsageLimit: 1,
 	})
 	if err != nil {
@@ -545,7 +543,7 @@ func TestFriendInviteUsageLimitAndBusinessFailureRefund(t *testing.T) {
 
 	// 成功使用两次后耗尽。
 	for _, u := range []string{"bob", "carol"} {
-		env.friends.users[u] = &service.UserProfile{UserID: u, Nickname: u}
+		env.friends.users[u] = &qr.UserProfile{UserID: u, Nickname: u}
 		if _, err := env.svc.AcceptFriendInvite(ctx, u, token, "", ""); err != nil {
 			t.Fatalf("accept %s: %v", u, err)
 		}
@@ -571,25 +569,25 @@ func TestCreateGroupInvitePermissions(t *testing.T) {
 	env.groups.setMember("g1", "admin", constant.GroupAdmin)
 	env.groups.setMember("g1", "member", constant.GroupOrdinaryUsers)
 
-	if _, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g1"}); err != nil {
+	if _, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g1"}); err != nil {
 		t.Fatalf("owner create: %v", err)
 	}
-	if _, err := env.svc.CreateGroupInvite(ctx, "admin", service.CreateGroupInviteInput{GroupID: "g1", ExpireSeconds: 600, UsageLimit: 3, ApprovalRequired: true}); err != nil {
+	if _, err := env.svc.CreateGroupInvite(ctx, "admin", qr.CreateGroupInviteInput{GroupID: "g1", ExpireSeconds: 600, UsageLimit: 3, ApprovalRequired: true}); err != nil {
 		t.Fatalf("admin create: %v", err)
 	}
-	if _, err := env.svc.CreateGroupInvite(ctx, "member", service.CreateGroupInviteInput{GroupID: "g1"}); !errors.Is(err, servererrs.ErrInviteNoPermission) {
+	if _, err := env.svc.CreateGroupInvite(ctx, "member", qr.CreateGroupInviteInput{GroupID: "g1"}); !errors.Is(err, servererrs.ErrInviteNoPermission) {
 		t.Fatalf("ordinary member err=%v, want no permission", err)
 	}
-	if _, err := env.svc.CreateGroupInvite(ctx, "stranger", service.CreateGroupInviteInput{GroupID: "g1"}); !errors.Is(err, servererrs.ErrInviteNoPermission) {
+	if _, err := env.svc.CreateGroupInvite(ctx, "stranger", qr.CreateGroupInviteInput{GroupID: "g1"}); !errors.Is(err, servererrs.ErrInviteNoPermission) {
 		t.Fatalf("non-member err=%v, want no permission", err)
 	}
-	if _, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "missing"}); !errors.Is(err, servererrs.ErrInviteTargetNotFound) {
+	if _, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "missing"}); !errors.Is(err, servererrs.ErrInviteTargetNotFound) {
 		t.Fatalf("missing group err=%v, want target not found", err)
 	}
-	if _, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g1", UsageLimit: -1}); !errors.Is(err, servererrs.ErrInvalidInviteArgument) {
+	if _, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g1", UsageLimit: -1}); !errors.Is(err, servererrs.ErrInvalidInviteArgument) {
 		t.Fatalf("negative limit err=%v", err)
 	}
-	if _, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g1", ExpireAt: env.nowMs - 1}); !errors.Is(err, servererrs.ErrInvalidInviteArgument) {
+	if _, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g1", ExpireAt: env.nowMs - 1}); !errors.Is(err, servererrs.ErrInvalidInviteArgument) {
 		t.Fatalf("past expire_at err=%v", err)
 	}
 }
@@ -601,7 +599,7 @@ func TestGroupInviteResolveAndDirectJoin(t *testing.T) {
 	env.groups.setMember("g1", "bob", constant.GroupOrdinaryUsers) // 已在群
 	env.groups.banned[pairKey("g1", "banned")] = true
 
-	inv, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g1", ExpireSeconds: 3600, UsageLimit: 2})
+	inv, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g1", ExpireSeconds: 3600, UsageLimit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +624,7 @@ func TestGroupInviteResolveAndDirectJoin(t *testing.T) {
 	}
 
 	// 直接加入。
-	env.friends.users["carol"] = &service.UserProfile{UserID: "carol", Nickname: "Carol"}
+	env.friends.users["carol"] = &qr.UserProfile{UserID: "carol", Nickname: "Carol"}
 	res, err := env.svc.AcceptGroupInvite(ctx, "carol", inv.Token, "let me in", `{"source":"qr"}`)
 	if err != nil {
 		t.Fatalf("accept group: %v", err)
@@ -646,9 +644,9 @@ func TestGroupInviteResolveAndDirectJoin(t *testing.T) {
 	}
 
 	// 群已解散：不能新建邀请；已存在的邀请在解析/接受时也必须拒绝。
-	env.groups.groups["g-dismissed"] = &service.GroupProfile{GroupID: "g-dismissed", Status: constant.GroupStatusDismissed, OwnerUserID: "alice"}
+	env.groups.groups["g-dismissed"] = &qr.GroupProfile{GroupID: "g-dismissed", Status: constant.GroupStatusDismissed, OwnerUserID: "alice"}
 	env.groups.members["g-dismissed"] = map[string]int32{"alice": constant.GroupOwner}
-	if _, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g-dismissed"}); !errors.Is(err, servererrs.ErrDismissedAlready) {
+	if _, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g-dismissed"}); !errors.Is(err, servererrs.ErrDismissedAlready) {
 		t.Fatalf("create dismissed invite err=%v, want dismissed", err)
 	}
 	dismissedToken, err := protocol.GenerateToken()
@@ -674,9 +672,9 @@ func TestGroupInviteApprovalRequiredAndAdminReviewFlow(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	env.groups.addGroup("g-approval", "Approval Group", constant.Directly, "alice")
-	env.friends.users["bob"] = &service.UserProfile{UserID: "bob", Nickname: "Bob"}
+	env.friends.users["bob"] = &qr.UserProfile{UserID: "bob", Nickname: "Bob"}
 
-	inv, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{
+	inv, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{
 		GroupID: "g-approval", UsageLimit: 1, ApprovalRequired: true,
 	})
 	if err != nil {
@@ -717,11 +715,11 @@ func TestGroupInviteApprovalRequiredAndAdminReviewFlow(t *testing.T) {
 
 	// 群本身需要验证（NeedVerification != Directly）时，即使邀请未要求审核也进入审核流程。
 	env.groups.addGroup("g-verify", "Verify Group", constant.AllNeedVerification, "alice")
-	inv2, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g-verify"})
+	inv2, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g-verify"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.friends.users["carol"] = &service.UserProfile{UserID: "carol", Nickname: "Carol"}
+	env.friends.users["carol"] = &qr.UserProfile{UserID: "carol", Nickname: "Carol"}
 	res2, err := env.svc.AcceptGroupInvite(ctx, "carol", inv2.Token, "", "")
 	if err != nil {
 		t.Fatalf("accept verify group: %v", err)
@@ -738,7 +736,7 @@ func TestGroupInviteFullAndJoinFailureRefund(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		env.groups.setMember("g-full", fmt.Sprintf("u%d", i), constant.GroupOrdinaryUsers)
 	}
-	inv, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g-full", UsageLimit: 3})
+	inv, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g-full", UsageLimit: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -755,8 +753,8 @@ func TestGroupInviteFullAndJoinFailureRefund(t *testing.T) {
 
 	// 业务失败退还预占次数。
 	env.groups.members["g-small"] = map[string]int32{"alice": constant.GroupOwner}
-	env.groups.groups["g-small"] = &service.GroupProfile{GroupID: "g-small", GroupName: "Small", OwnerUserID: "alice", Status: constant.GroupOk, NeedVerification: constant.Directly}
-	inv2, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g-small", UsageLimit: 1})
+	env.groups.groups["g-small"] = &qr.GroupProfile{GroupID: "g-small", GroupName: "Small", OwnerUserID: "alice", Status: constant.GroupOk, NeedVerification: constant.Directly}
+	inv2, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g-small", UsageLimit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -782,7 +780,7 @@ func TestGroupInviteConcurrentUsageLimit(t *testing.T) {
 	ctx := context.Background()
 	env.groups.addGroup("g-concurrent", "Concurrent Group", constant.Directly, "alice")
 	const limit = 10
-	inv, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g-concurrent", UsageLimit: limit})
+	inv, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g-concurrent", UsageLimit: limit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +835,7 @@ func TestGroupInviteConcurrentDuplicateSubmission(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	env.groups.addGroup("g-dup", "Dup Group", constant.Directly, "alice")
-	inv, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g-dup", UsageLimit: 10})
+	inv, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g-dup", UsageLimit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -926,11 +924,11 @@ func TestInviteListAndRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	groupInv, err := env.svc.CreateGroupInvite(ctx, "alice", service.CreateGroupInviteInput{GroupID: "g-list", UsageLimit: 5})
+	groupInv, err := env.svc.CreateGroupInvite(ctx, "alice", qr.CreateGroupInviteInput{GroupID: "g-list", UsageLimit: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	total, list, err := env.svc.GetInviteList(ctx, "alice", service.ListInvitesInput{Page: 1, PageSize: 10})
+	total, list, err := env.svc.GetInviteList(ctx, "alice", qr.ListInvitesInput{Page: 1, PageSize: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -938,7 +936,7 @@ func TestInviteListAndRevoke(t *testing.T) {
 		t.Fatalf("total=%d len=%d", total, len(list))
 	}
 	ft := model.InviteTypeGroup
-	total, list, err = env.svc.GetInviteList(ctx, "alice", service.ListInvitesInput{Page: 1, PageSize: 10, InviteType: &ft})
+	total, list, err = env.svc.GetInviteList(ctx, "alice", qr.ListInvitesInput{Page: 1, PageSize: 10, InviteType: &ft})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -946,7 +944,7 @@ func TestInviteListAndRevoke(t *testing.T) {
 		t.Fatalf("group filter failed: total=%d list=%+v", total, list)
 	}
 	// 其他用户看不到 alice 的邀请。
-	total, _, err = env.svc.GetInviteList(ctx, "bob", service.ListInvitesInput{})
+	total, _, err = env.svc.GetInviteList(ctx, "bob", qr.ListInvitesInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -958,7 +956,7 @@ func TestInviteListAndRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := model.InviteStatusRevoked
-	total, list, err = env.svc.GetInviteList(ctx, "alice", service.ListInvitesInput{Page: 1, PageSize: 10, Status: &st})
+	total, list, err = env.svc.GetInviteList(ctx, "alice", qr.ListInvitesInput{Page: 1, PageSize: 10, Status: &st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1022,138 +1020,6 @@ func doJSON(t *testing.T, router http.Handler, method, path, user, body string) 
 		t.Fatalf("decode response %s %s: %v body=%s", method, path, err, rec.Body.String())
 	}
 	return env
-}
-
-func TestHTTPHandlersQRFlow(t *testing.T) {
-	env := newTestEnv(t)
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.Use(func(c *gin.Context) {
-		if u := c.GetHeader("X-Test-User"); u != "" {
-			c.Set(constant.OpUserID, u)
-		}
-		c.Next()
-	})
-	g := r.Group("/qr")
-	h := handler.New(env.svc)
-	g.POST("/friend/create", h.CreateFriendInvite)
-	g.POST("/friend/refresh", h.RefreshFriendInvite)
-	g.POST("/group/create", h.CreateGroupInvite)
-	g.POST("/resolve", h.ResolveInvite)
-	g.POST("/friend/accept", h.AcceptFriendInvite)
-	g.POST("/group/accept", h.AcceptGroupInvite)
-	g.POST("/revoke", h.RevokeInvite)
-	g.GET("/list", h.GetInviteList)
-
-	// 未登录上下文拒绝。
-	if resp := doJSON(t, r, http.MethodPost, "/qr/friend/create", "", ""); resp.ErrCode == 0 {
-		t.Fatalf("expected auth error, got %+v", resp)
-	}
-
-	create := doJSON(t, r, http.MethodPost, "/qr/friend/create", "alice", "")
-	if create.ErrCode != 0 {
-		t.Fatalf("create friend failed: %+v", create)
-	}
-	var created service.CreateInviteResult
-	if err := json.Unmarshal(create.Data, &created); err != nil {
-		t.Fatalf("decode create data: %v data=%s", err, create.Data)
-	}
-	if created.Token == "" || created.URI == "" {
-		t.Fatalf("missing token/uri: %+v", created)
-	}
-
-	resolve := doJSON(t, r, http.MethodPost, "/qr/resolve", "bob", fmt.Sprintf(`{"uri":%q}`, created.URI))
-	if resolve.ErrCode != 0 {
-		t.Fatalf("resolve failed: %+v", resolve)
-	}
-	var resolved service.ResolveResult
-	if err := json.Unmarshal(resolve.Data, &resolved); err != nil {
-		t.Fatalf("decode resolve data: %v", err)
-	}
-	if resolved.User == nil || resolved.User.Nickname != "Alice" {
-		t.Fatalf("unexpected resolve payload: %+v", resolved)
-	}
-
-	accept := doJSON(t, r, http.MethodPost, "/qr/friend/accept", "bob", fmt.Sprintf(`{"token":%q,"req_msg":"hello"}`, created.Token))
-	if accept.ErrCode != 0 {
-		t.Fatalf("accept friend failed: %+v", accept)
-	}
-	var accepted service.AcceptFriendInviteResult
-	if err := json.Unmarshal(accept.Data, &accepted); err != nil {
-		t.Fatalf("decode accept data: %v", err)
-	}
-	if accepted.Status != "applied" || accepted.TargetUserID != "alice" {
-		t.Fatalf("unexpected accept payload: %+v", accepted)
-	}
-
-	// 重复提交返回已存在好友申请错误码 1907。
-	dup := doJSON(t, r, http.MethodPost, "/qr/friend/accept", "bob", fmt.Sprintf(`{"token":%q}`, created.Token))
-	if dup.ErrCode != servererrs.InviteFriendRequestExistsError {
-		t.Fatalf("duplicate accept errCode=%d, want %d", dup.ErrCode, servererrs.InviteFriendRequestExistsError)
-	}
-
-	// 参数错误：缺少 token。
-	missingToken := doJSON(t, r, http.MethodPost, "/qr/friend/accept", "bob", `{}`)
-	if missingToken.ErrCode != servererrs.ArgsError {
-		t.Fatalf("missing token errCode=%d, want %d", missingToken.ErrCode, servererrs.ArgsError)
-	}
-
-	// 列表。
-	list := doJSON(t, r, http.MethodGet, "/qr/list?page=1&page_size=10&invite_type=1", "alice", "")
-	if list.ErrCode != 0 {
-		t.Fatalf("list failed: %+v", list)
-	}
-	var listData struct {
-		Total int64               `json:"total"`
-		List  []*model.InviteCode `json:"list"`
-	}
-	if err := json.Unmarshal(list.Data, &listData); err != nil {
-		t.Fatalf("decode list data: %v data=%s", err, list.Data)
-	}
-	if listData.Total != 1 || len(listData.List) != 1 {
-		t.Fatalf("unexpected list: %+v", listData)
-	}
-	if bytes.Contains(list.Data, []byte(created.Token)) || bytes.Contains(list.Data, []byte("code_hash")) {
-		t.Fatalf("list must not expose token or code_hash: %s", list.Data)
-	}
-
-	// 非法筛选参数。
-	if bad := doJSON(t, r, http.MethodGet, "/qr/list?invite_type=9", "alice", ""); bad.ErrCode == 0 {
-		t.Fatalf("expected invalid invite_type error")
-	}
-
-	// 群创建与接受。
-	env.groups.addGroup("g-http", "HTTP Group", constant.Directly, "alice")
-	env.friends.users["carol"] = &service.UserProfile{UserID: "carol", Nickname: "Carol"}
-	createGroup := doJSON(t, r, http.MethodPost, "/qr/group/create", "alice", `{"group_id":"g-http","usage_limit":2,"approval_required":false}`)
-	if createGroup.ErrCode != 0 {
-		t.Fatalf("create group invite failed: %+v", createGroup)
-	}
-	var groupCreated service.CreateInviteResult
-	if err := json.Unmarshal(createGroup.Data, &groupCreated); err != nil {
-		t.Fatal(err)
-	}
-	acceptGroup := doJSON(t, r, http.MethodPost, "/qr/group/accept", "carol", fmt.Sprintf(`{"token":%q}`, groupCreated.Token))
-	if acceptGroup.ErrCode != 0 {
-		t.Fatalf("accept group failed: %+v", acceptGroup)
-	}
-	var groupAccepted service.AcceptGroupInviteResult
-	if err := json.Unmarshal(acceptGroup.Data, &groupAccepted); err != nil {
-		t.Fatal(err)
-	}
-	if groupAccepted.Status != "joined" || groupAccepted.GroupID != "g-http" {
-		t.Fatalf("unexpected group accept: %+v", groupAccepted)
-	}
-
-	// 撤销。
-	revoke := doJSON(t, r, http.MethodPost, "/qr/revoke", "alice", fmt.Sprintf(`{"invite_id":%d}`, groupCreated.Invite.ID))
-	if revoke.ErrCode != 0 {
-		t.Fatalf("revoke failed: %+v", revoke)
-	}
-	revokedResolve := doJSON(t, r, http.MethodPost, "/qr/resolve", "carol", fmt.Sprintf(`{"token":%q}`, groupCreated.Token))
-	if revokedResolve.ErrCode != servererrs.InviteRevokedError {
-		t.Fatalf("revoked resolve errCode=%d, want %d", revokedResolve.ErrCode, servererrs.InviteRevokedError)
-	}
 }
 
 func (g *fakeGroupService) IsMemberJoined(groupID, userID string) bool {

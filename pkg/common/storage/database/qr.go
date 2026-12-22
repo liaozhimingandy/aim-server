@@ -1,13 +1,13 @@
-package repository
+package database
 
 import (
 	"context"
 
-	"aim/aim-server/internal/qr/model"
+	"aim/aim-server/pkg/common/storage/model"
 )
 
-// ListFilter 邀请凭证列表筛选条件。
-type ListFilter struct {
+// InviteListFilter 邀请凭证列表筛选条件。
+type InviteListFilter struct {
 	CreatorUserID string
 	InviteType    *model.InviteType
 	Status        *model.InviteStatus
@@ -15,14 +15,14 @@ type ListFilter struct {
 	Limit         int
 }
 
-// ReserveResult 一次次数预占的结果。
-type ReserveResult struct {
+// InviteReserveResult 一次次数预占的结果。
+type InviteReserveResult struct {
 	Invite  *model.InviteCode
 	UsageID int64
 }
 
-// InviteRepository 定义邀请凭证持久化接口。
-type InviteRepository interface {
+// Invite 定义邀请凭证与群封禁检查的持久化接口。
+type Invite interface {
 	// GetOrCreateFriendInvite 在事务内复用有效的个人邀请；无有效邀请时创建新邀请。
 	GetOrCreateFriendInvite(ctx context.Context, invite *model.InviteCode, nowMs int64) (*model.InviteCode, bool, error)
 	// Create 创建新邀请凭证。
@@ -36,11 +36,13 @@ type InviteRepository interface {
 	// Revoke 撤销邀请（仅创建者可撤销），已撤销时幂等返回。
 	Revoke(ctx context.Context, id int64, creatorUserID string, nowMs int64) (*model.InviteCode, error)
 	// ReserveUsage 在单事务内完成校验、次数预占与使用记录写入；并发下不会超过 usage_limit。
-	ReserveUsage(ctx context.Context, codeHash, userID, action string, nowMs int64) (*ReserveResult, error)
+	ReserveUsage(ctx context.Context, codeHash, userID, action string, nowMs int64) (*InviteReserveResult, error)
 	// CompleteUsage 将预占标记为业务成功并记录业务 ID。
 	CompleteUsage(ctx context.Context, usageID int64, businessID string, nowMs int64) error
 	// RefundUsage 业务确定性失败时退还预占次数（幂等；已撤销/过期状态不会被退款改回有效）。
 	RefundUsage(ctx context.Context, usageID int64, nowMs int64) error
 	// List 分页查询创建者的邀请凭证。
-	List(ctx context.Context, filter ListFilter) (int64, []*model.InviteCode, error)
+	List(ctx context.Context, filter InviteListFilter) (int64, []*model.InviteCode, error)
+	// IsGroupBanned 查询用户是否在群封禁名单中。
+	IsGroupBanned(ctx context.Context, groupID, userID string) (bool, error)
 }

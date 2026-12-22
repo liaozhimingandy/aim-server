@@ -1,4 +1,4 @@
-package service_test
+package qr_test
 
 import (
 	"encoding/json"
@@ -7,9 +7,8 @@ import (
 	"net/http"
 	"testing"
 
-	"aim/aim-server/internal/qr"
-	"aim/aim-server/internal/qr/rpc"
-	"aim/aim-server/internal/qr/service"
+	"aim/aim-server/internal/api"
+	"aim/aim-server/internal/rpc/qr"
 	"aim/aim-server/pkg/common/servererrs"
 
 	"github.com/aim-im/aim-protocol/constant"
@@ -30,7 +29,7 @@ func TestGRPCQRModuleFlow(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	server := grpc.NewServer(mw.GrpcServer())
-	pbqr.RegisterQRServer(server, rpc.NewServer(env.svc))
+	pbqr.RegisterQRServer(server, qr.NewServer(env.svc))
 	go func() {
 		_ = server.Serve(listener)
 	}()
@@ -56,17 +55,22 @@ func TestGRPCQRModuleFlow(t *testing.T) {
 		}
 		c.Next()
 	})
-	mod, err := qr.NewModule(qr.Dependencies{Client: pbqr.NewQRClient(conn)})
-	if err != nil {
-		t.Fatalf("new module: %v", err)
-	}
-	mod.RegisterRoutes(router.Group("/qr"))
+	qrAPI := api.NewQRApi(pbqr.NewQRClient(conn))
+	qg := router.Group("/qr")
+	qg.POST("/friend/create", qrAPI.CreateFriendInvite)
+	qg.POST("/friend/refresh", qrAPI.RefreshFriendInvite)
+	qg.POST("/group/create", qrAPI.CreateGroupInvite)
+	qg.POST("/resolve", qrAPI.ResolveInvite)
+	qg.POST("/friend/accept", qrAPI.AcceptFriendInvite)
+	qg.POST("/group/accept", qrAPI.AcceptGroupInvite)
+	qg.POST("/revoke", qrAPI.RevokeInvite)
+	qg.GET("/list", qrAPI.GetInviteList)
 
 	create := doJSON(t, router, http.MethodPost, "/qr/friend/create", "alice", "")
 	if create.ErrCode != 0 {
 		t.Fatalf("create friend failed: %+v", create)
 	}
-	var created service.CreateInviteResult
+	var created qr.CreateInviteResult
 	if err := json.Unmarshal(create.Data, &created); err != nil {
 		t.Fatalf("decode create data: %v data=%s", err, create.Data)
 	}
@@ -78,7 +82,7 @@ func TestGRPCQRModuleFlow(t *testing.T) {
 	if resolve.ErrCode != 0 {
 		t.Fatalf("resolve failed: %+v", resolve)
 	}
-	var resolved service.ResolveResult
+	var resolved qr.ResolveResult
 	if err := json.Unmarshal(resolve.Data, &resolved); err != nil {
 		t.Fatalf("decode resolve data: %v data=%s", err, resolve.Data)
 	}
@@ -90,7 +94,7 @@ func TestGRPCQRModuleFlow(t *testing.T) {
 	if accept.ErrCode != 0 {
 		t.Fatalf("accept failed: %+v", accept)
 	}
-	var accepted service.AcceptFriendInviteResult
+	var accepted qr.AcceptFriendInviteResult
 	if err := json.Unmarshal(accept.Data, &accepted); err != nil {
 		t.Fatalf("decode accept data: %v data=%s", err, accept.Data)
 	}
@@ -119,12 +123,12 @@ func TestGRPCQRModuleFlow(t *testing.T) {
 	}
 
 	env.groups.addGroup("g-grpc", "gRPC Group", constant.Directly, "alice")
-	env.friends.users["carol"] = &service.UserProfile{UserID: "carol", Nickname: "Carol"}
+	env.friends.users["carol"] = &qr.UserProfile{UserID: "carol", Nickname: "Carol"}
 	groupCreate := doJSON(t, router, http.MethodPost, "/qr/group/create", "alice", `{"group_id":"g-grpc","usage_limit":1}`)
 	if groupCreate.ErrCode != 0 {
 		t.Fatalf("create group invite failed: %+v", groupCreate)
 	}
-	var groupCreated service.CreateInviteResult
+	var groupCreated qr.CreateInviteResult
 	if err := json.Unmarshal(groupCreate.Data, &groupCreated); err != nil {
 		t.Fatalf("decode group create data: %v data=%s", err, groupCreate.Data)
 	}
@@ -132,7 +136,7 @@ func TestGRPCQRModuleFlow(t *testing.T) {
 	if groupAccept.ErrCode != 0 {
 		t.Fatalf("accept group failed: %+v", groupAccept)
 	}
-	var groupAccepted service.AcceptGroupInviteResult
+	var groupAccepted qr.AcceptGroupInviteResult
 	if err := json.Unmarshal(groupAccept.Data, &groupAccepted); err != nil {
 		t.Fatalf("decode group accept: %v data=%s", err, groupAccept.Data)
 	}
