@@ -113,4 +113,16 @@ const (
 	RTCGroupCallActiveError    = 1811 // 该群已有进行中的群通话
 	RTCNotGroupMemberError     = 1812 // 非群成员 / 群不存在 / 群已解散
 	RTCGroupCallForbiddenError = 1813 // 群权限不足（禁言成员、非管理员执行管理动作等）
+
+	// QR 邀请凭证错误码（1901-1910），独立于已有关系/群/通话错误段。
+	InviteNotFoundError           = 1901 // 邀请码不存在
+	InviteExpiredError            = 1902 // 邀请码已过期
+	InviteRevokedError            = 1903 // 邀请码已撤销
+	InviteExhaustedError          = 1904 // 邀请码次数已耗尽
+	InviteNoPermissionError       = 1905 // 无权限创建/撤销该邀请
+	InviteTargetNotFoundError     = 1906 // 邀请目标不存在
+	InviteFriendRequestExistsError = 1907 // 已存在待处理的好友申请
+	InviteGroupMemberExistsError  = 1908 // 已经是群成员
+	InviteGroupFullError          = 1909 // 群成员已满
+	InviteGroupMemberBannedError  = 1910 // 用户被群封禁
 )

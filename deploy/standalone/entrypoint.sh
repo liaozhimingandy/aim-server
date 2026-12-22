@@ -122,6 +122,7 @@ rpcRegisterName:
   auth: auth
   conversation: conversation
   third: third
+  qr: qr
 
 imAdminUserID: [ "${IM_ADMIN_USER_ID:-imAdmin}" ]
 

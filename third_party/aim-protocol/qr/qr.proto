@@ -1,0 +1,147 @@
+syntax = "proto3";
+package aim.qr;
+
+option go_package = "github.com/aim-im/aim-protocol/qr";
+
+message InviteCode {
+  int64 id = 1;
+  int32 invite_type = 2;
+  string creator_user_id = 3;
+  string target_id = 4;
+  int64 expire_at = 5;
+  int32 usage_limit = 6;
+  int32 usage_count = 7;
+  bool approval_required = 8;
+  int32 status = 9;
+  int64 created_at = 10;
+  int64 updated_at = 11;
+}
+
+message CreateInviteResult {
+  string token = 1;
+  string uri = 2;
+  InviteCode invite = 3;
+  bool reused = 4;
+  int32 revoked_old = 5;
+}
+
+message UserProfile {
+  string user_id = 1;
+  string nickname = 2;
+  string face_url = 3;
+}
+
+message GroupProfile {
+  string group_id = 1;
+  string group_name = 2;
+  string face_url = 3;
+  string notification = 4;
+  string introduction = 5;
+  string owner_user_id = 6;
+  int32 member_count = 7;
+  int32 status = 8;
+  int32 need_verification = 9;
+}
+
+message ResolveInviteResult {
+  int32 invite_type = 1;
+  UserProfile user = 2;
+  GroupProfile group = 3;
+  bool approval_required = 4;
+  int64 expire_at = 5;
+  int32 usage_limit = 6;
+  int32 remaining_uses = 7;
+}
+
+message AcceptFriendInviteResult {
+  string status = 1;
+  string target_user_id = 2;
+  bool need_approval = 3;
+}
+
+message AcceptGroupInviteResult {
+  string status = 1;
+  string group_id = 2;
+  bool need_approval = 3;
+}
+
+message CreateFriendInviteReq {}
+
+message CreateFriendInviteResp {
+  CreateInviteResult result = 1;
+}
+
+message RefreshFriendInviteReq {}
+
+message RefreshFriendInviteResp {
+  CreateInviteResult result = 1;
+}
+
+message CreateGroupInviteReq {
+  string group_id = 1;
+  int64 expire_at = 2;
+  int64 expire_seconds = 3;
+  int32 usage_limit = 4;
+  bool approval_required = 5;
+}
+
+message CreateGroupInviteResp {
+  CreateInviteResult result = 1;
+}
+
+message ResolveInviteReq {
+  string token = 1;
+}
+
+message ResolveInviteResp {
+  ResolveInviteResult result = 1;
+}
+
+message AcceptFriendInviteReq {
+  string token = 1;
+  string req_msg = 2;
+  string ex = 3;
+}
+
+message AcceptFriendInviteResp {
+  AcceptFriendInviteResult result = 1;
+}
+
+message AcceptGroupInviteReq {
+  string token = 1;
+  string req_msg = 2;
+  string ex = 3;
+}
+
+message AcceptGroupInviteResp {
+  AcceptGroupInviteResult result = 1;
+}
+
+message RevokeInviteReq {
+  int64 id = 1;
+}
+
+message RevokeInviteResp {}
+
+message GetInviteListReq {
+  int32 page = 1;
+  int32 page_size = 2;
+  int32 invite_type = 3;
+  int32 status = 4;
+}
+
+message GetInviteListResp {
+  int64 total = 1;
+  repeated InviteCode list = 2;
+}
+
+service QR {
+  rpc CreateFriendInvite(CreateFriendInviteReq) returns (CreateFriendInviteResp);
+  rpc RefreshFriendInvite(RefreshFriendInviteReq) returns (RefreshFriendInviteResp);
+  rpc CreateGroupInvite(CreateGroupInviteReq) returns (CreateGroupInviteResp);
+  rpc ResolveInvite(ResolveInviteReq) returns (ResolveInviteResp);
+  rpc AcceptFriendInvite(AcceptFriendInviteReq) returns (AcceptFriendInviteResp);
+  rpc AcceptGroupInvite(AcceptGroupInviteReq) returns (AcceptGroupInviteResp);
+  rpc RevokeInvite(RevokeInviteReq) returns (RevokeInviteResp);
+  rpc GetInviteList(GetInviteListReq) returns (GetInviteListResp);
+}

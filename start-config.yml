@@ -9,6 +9,7 @@ serviceBinaries:
   aim-rpc-auth: 1
   aim-rpc-group: 1
   aim-rpc-friend: 1
+  aim-rpc-qr: 1
   aim-rpc-msg: 1
   aim-rpc-third: 1
 toolBinaries:

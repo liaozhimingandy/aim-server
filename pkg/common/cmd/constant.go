@@ -38,6 +38,7 @@ var (
 	AimRPCConversationCfgFileName string
 	AimRPCFriendCfgFileName       string
 	AimRPCGroupCfgFileName        string
+	AimRPCQRCfgFileName           string
 	AimRPCMsgCfgFileName          string
 	AimRPCThirdCfgFileName        string
 	AimRPCUserCfgFileName         string
@@ -67,6 +68,7 @@ func init() {
 	AimRPCConversationCfgFileName = "aim-rpc-conversation.yml"
 	AimRPCFriendCfgFileName = "aim-rpc-friend.yml"
 	AimRPCGroupCfgFileName = "aim-rpc-group.yml"
+	AimRPCQRCfgFileName = "aim-rpc-qr.yml"
 	AimRPCMsgCfgFileName = "aim-rpc-msg.yml"
 	AimRPCThirdCfgFileName = "aim-rpc-third.yml"
 	AimRPCUserCfgFileName = "aim-rpc-user.yml"
@@ -80,7 +82,7 @@ func init() {
 		PostgresConfigFileName, ObjectStorageConfigFileName, LogConfigFileName,
 		AimAPICfgFileName, AimCronTaskCfgFileName, AimMsgGatewayCfgFileName,
 		AimMsgTransferCfgFileName, AimPushCfgFileName, AimRPCAuthCfgFileName,
-		AimRPCConversationCfgFileName, AimRPCFriendCfgFileName, AimRPCGroupCfgFileName,
+		AimRPCConversationCfgFileName, AimRPCFriendCfgFileName, AimRPCGroupCfgFileName, AimRPCQRCfgFileName,
 		AimRPCMsgCfgFileName, AimRPCThirdCfgFileName, AimRPCUserCfgFileName, AimRTCCfgFileName, DiscoveryConfigFilename,
 	}
 

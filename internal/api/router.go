@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
+	"aim/aim-server/pkg/rpcli"
 	pbAuth "github.com/aim-im/aim-protocol/auth"
 	"github.com/aim-im/aim-protocol/conversation"
 	"github.com/aim-im/aim-protocol/group"
@@ -13,16 +16,16 @@ import (
 	"github.com/aim-im/aim-protocol/relation"
 	"github.com/aim-im/aim-protocol/third"
 	"github.com/aim-im/aim-protocol/user"
-	"aim/aim-server/pkg/rpcli"
 
 	"aim/aim-server/internal/api/jssdk"
 	rtcsvc "aim/aim-server/internal/rtc"
 
 	"github.com/gin-contrib/gzip"
 
-	"github.com/aim-im/aim-protocol/constant"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/qr"
+	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/apiresp"
 	"github.com/aim-im/aim-tools/discovery"
 	"github.com/aim-im/aim-tools/log"
@@ -93,6 +96,10 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		return nil, err
 	}
 	msgConn, err := client.GetConn(ctx, config.Share.RpcRegisterName.Msg)
+	if err != nil {
+		return nil, err
+	}
+	qrConn, err := client.GetConn(ctx, config.Share.RpcRegisterName.QR)
 	if err != nil {
 		return nil, err
 	}
@@ -238,6 +245,17 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		authed.POST("/logout", authn.Logout)
 		authed.POST("/logout-all", authn.LogoutAll)
 	}
+
+	// QR 邀请凭证模块：通过独立 aim-rpc-qr 进程提供的 gRPC 接口处理。
+	if qrMod, err := qr.NewModule(qr.Dependencies{
+		Client: rpcli.NewQRClient(qrConn),
+	}); err != nil {
+		log.ZWarn(ctx, "qr module disabled", err)
+	} else {
+		qrGroup := r.Group("/qr")
+		qrMod.RegisterRoutes(qrGroup)
+	}
+
 	// Third service
 	{
 		t := NewThirdApi(third.NewThirdClient(thirdConn), config.API.Prometheus.GrafanaURL)
@@ -389,6 +407,34 @@ func GinParseToken(authClient *rpcli.AuthClient) gin.HandlerFunc {
 			token := c.Request.Header.Get(constant.Token)
 			if token == "" {
 				log.ZWarn(c, "header get token error", servererrs.ErrArgs.WrapMsg("header must have token"))
+				apiresp.GinError(c, servererrs.ErrArgs.WrapMsg("header must have token"))
+				c.Abort()
+				return
+			}
+			resp, err := authClient.ParseToken(c, token)
+			if err != nil {
+				apiresp.GinError(c, err)
+				c.Abort()
+				return
+			}
+			c.Set(constant.OpUserPlatform, constant.PlatformIDToName(int(resp.PlatformID)))
+			c.Set(constant.OpUserID, resp.UserID)
+			c.Next()
+		case http.MethodGet:
+			// GET /qr/list 等 QR 查询接口同样需要登录态；其余 GET 接口保持原行为。
+			if !strings.HasPrefix(c.Request.URL.Path, "/qr/") {
+				c.Next()
+				return
+			}
+			// GinParseOperationID 默认只给 POST 注入 operationID；QR GET 查询同样要调 RPC，
+			// 优先沿用请求头，没有则生成一个，避免下游报 ctx missing operationID。
+			operationID := c.Request.Header.Get(constant.OperationID)
+			if operationID == "" {
+				operationID = strconv.FormatInt(time.Now().UnixNano(), 10)
+			}
+			c.Set(constant.OperationID, operationID)
+			token := c.Request.Header.Get(constant.Token)
+			if token == "" {
 				apiresp.GinError(c, servererrs.ErrArgs.WrapMsg("header must have token"))
 				c.Abort()
 				return

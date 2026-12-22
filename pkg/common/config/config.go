@@ -663,6 +663,16 @@ type Group struct {
 	EnableHistoryForNewMembers bool       `mapstructure:"enableHistoryForNewMembers"`
 }
 
+type QR struct {
+	RPC struct {
+		RegisterIP   string `mapstructure:"registerIP"`
+		ListenIP     string `mapstructure:"listenIP"`
+		AutoSetPorts bool   `mapstructure:"autoSetPorts"`
+		Ports        []int  `mapstructure:"ports"`
+	} `mapstructure:"rpc"`
+	Prometheus Prometheus `mapstructure:"prometheus"`
+}
+
 type Msg struct {
 	RPC struct {
 		RegisterIP   string `mapstructure:"registerIP"`
@@ -752,6 +762,7 @@ type RpcRegisterName struct {
 	Auth           string `mapstructure:"auth"`
 	Conversation   string `mapstructure:"conversation"`
 	Third          string `mapstructure:"third"`
+	QR             string `mapstructure:"qr"`
 }
 
 func (r *RpcRegisterName) GetServiceNames() []string {
@@ -765,6 +776,7 @@ func (r *RpcRegisterName) GetServiceNames() []string {
 		r.Auth,
 		r.Conversation,
 		r.Third,
+		r.QR,
 	}
 }
 

@@ -75,6 +75,7 @@ COPY --from=builder ${SERVICE_DIR}/aim-rpc-auth ${SERVICE_DIR}/aim-rpc-auth
 COPY --from=builder ${SERVICE_DIR}/aim-rpc-conversation ${SERVICE_DIR}/aim-rpc-conversation
 COPY --from=builder ${SERVICE_DIR}/aim-rpc-friend ${SERVICE_DIR}/aim-rpc-friend
 COPY --from=builder ${SERVICE_DIR}/aim-rpc-group ${SERVICE_DIR}/aim-rpc-group
+COPY --from=builder ${SERVICE_DIR}/aim-rpc-qr ${SERVICE_DIR}/aim-rpc-qr
 COPY --from=builder ${SERVICE_DIR}/aim-rpc-msg ${SERVICE_DIR}/aim-rpc-msg
 COPY --from=builder ${SERVICE_DIR}/aim-rpc-third ${SERVICE_DIR}/aim-rpc-third
 COPY --from=builder ${SERVICE_DIR}/aim-rpc-user ${SERVICE_DIR}/aim-rpc-user

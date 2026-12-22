@@ -16,6 +16,7 @@ package group
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"math/rand"
@@ -929,8 +930,18 @@ func (s *groupServer) JoinGroup(ctx context.Context, req *pbgroup.JoinGroupReq) 
 	} else if !s.IsNotFound(err) && errs.Unwrap(err) != errs.ErrRecordNotFound {
 		return nil, err
 	}
-	log.ZDebug(ctx, "JoinGroup.groupInfo", "group", group, "eq", group.NeedVerification == constant.Directly)
-	if group.NeedVerification == constant.Directly {
+	// 二维码邀请可显式要求管理员审核：即使群本身允许直接加入，也强制走群申请流程。
+	forceApproval := false
+	if req.JoinSource == constant.JoinByQRCode && strings.HasPrefix(strings.TrimSpace(req.Ex), "{") {
+		var qrEx struct {
+			QRForceApproval bool `json:"qr_force_approval"`
+		}
+		if json.Unmarshal([]byte(req.Ex), &qrEx) == nil && qrEx.QRForceApproval {
+			forceApproval = true
+		}
+	}
+	log.ZDebug(ctx, "JoinGroup.groupInfo", "group", group, "eq", group.NeedVerification == constant.Directly, "forceApproval", forceApproval)
+	if group.NeedVerification == constant.Directly && !forceApproval {
 		groupMember := &model.GroupMember{
 			GroupID:        group.GroupID,
 			UserID:         user.UserID,
