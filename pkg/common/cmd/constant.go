@@ -92,6 +92,10 @@ func init() {
 		envKey = strings.ToUpper(strings.ReplaceAll(envKey, "-", "_"))
 		ConfigEnvPrefixMap[fileName] = envKey
 	}
+
+	// RTC 配置统一使用 RTC_* 环境变量（如 RTC_LIVEKITURL / RTC_LIVEKITAPIKEY /
+	// RTC_LIVEKITAPISECRET），不使用 AIMENV_AIM_RTC_* 前缀。
+	ConfigEnvPrefixMap[AimRTCCfgFileName] = "RTC"
 }
 
 const (

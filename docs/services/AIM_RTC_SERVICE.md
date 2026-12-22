@@ -54,7 +54,7 @@ rtc_calls(
 
 ## Token 安全
 
-- LiveKit API Secret 只在服务端；`config/aim-rtc.yml` 中的 secret 可用 `AIMENV_AIM_RTC_*` 覆盖，不进客户端。
+- LiveKit API Secret 只在服务端；`config/aim-rtc.yml` 的连接信息与密钥统一由 `RTC_*` 环境变量注入（`RTC_LIVEKITURL`、`RTC_LIVEKITAPIURL`、`RTC_LIVEKITAPIKEY`、`RTC_LIVEKITAPISECRET`），配置文件中不保存真实地址或密钥，也不进客户端。
 - Token claims：`exp`（TTL，默认 600s）、`nbf`（提前 10s）、`iss`=API key、`sub`=`<userID>_<deviceID>`、`video.room`=本次通话 room（`<prefix>-<callID>`）、`roomJoin/canPublish/canSubscribe/canPublishData=true`。
 - room 与参与者由服务端绑定；客户端无法自选 room，也无法为非参与者取 Token（`ErrNoPermission`）。
 - key/secret 缺失时直接 `ErrRTCDisabled`，不签发任何 token（否则任何人都能伪造）。

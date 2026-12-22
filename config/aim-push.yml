@@ -18,7 +18,8 @@ prometheus:
 
 maxConcurrentWorkers: 3
 #Use geTui for offline push notifications, or choose fcm or jpush; corresponding configuration settings must be specified.
-enable: geTui
+# 离线推送默认关闭（none）；启用时通过 PUSH_ENABLE 及对应厂商凭据环境变量配置。
+enable: none
 geTui:
   pushUrl: https://restapi.getui.com/v2/$appId
   masterSecret:

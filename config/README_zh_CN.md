@@ -27,6 +27,7 @@
 | **aim-rpc-group.yml**        | aim-rpc-group服务的监听IP、端口等配置                     |
 | **aim-rpc-qr.yml**           | aim-rpc-qr服务的监听IP、端口等配置                        |
 | **aim-rpc-msg.yml**          | aim-rpc-msg服务的监听IP、端口及消息发送是否验证好友关系等配置 |
+| **aim-rtc.yml**              | 通话 RTC / LiveKit 配置；连接地址与密钥通过 `RTC_*` 环境变量注入，禁止写死 |
 
 ## 常用配置修改
 
@@ -39,6 +40,7 @@
 | 使用oss, cos, aws, kodo作为图片视频文件对象存储 | `aim-rpc-third.yml`  |
 | 设置多端互踢策略                                | `aim-msggateway.yml` |
 | 设置离线推送                                    | `aim-push.yml`       |
+| 配置通话 LiveKit 地址与密钥                     | `aim-rtc.yml` + `RTC_*` 环境变量（`RTC_LIVEKITURL` / `RTC_LIVEKITAPIURL` / `RTC_LIVEKITAPIKEY` / `RTC_LIVEKITAPISECRET`） |
 
 ## 启动某个AIM服务的多个实例
 

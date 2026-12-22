@@ -22,7 +22,7 @@ deploy/standalone/
 
 ```bash
 cp .env.example .env
-# 编辑 .env：至少改掉 POSTGRES_*、REDIS_*、KAFKA_ADDRESS、S3_*、SHARE_SECRET
+# 编辑 .env：至少改掉 POSTGRES_*、REDIS_*、KAFKA_ADDRESS、S3_*、RTC_*、SHARE_SECRET
 
 docker run -d --name aim-server \
   --env-file .env \
@@ -72,12 +72,14 @@ curl -sS http://127.0.0.1:10002/auth/get_admin_token \
 
 ## 配置是怎么进容器的
 
-容器启动时，镜像默认入口 `/opt/aim/entrypoint.sh` 会用环境变量重写 `/aim-server/config` 下的 6 个文件：
+容器启动时，镜像默认入口 `/opt/aim/entrypoint.sh` 会用环境变量重写 `/aim-server/config` 下的 8 个文件：
 
 - `postgres.yml`
 - `redis.yml`
 - `kafka.yml`
 - `object-storage.yml`
+- `aim-rtc.yml`
+- `aim-push.yml`
 - `share.yml`
 - `log.yml`
 
@@ -133,6 +135,45 @@ docker run --rm --env-file .env <image> \
 - bucket 不存在时 AIM 会自动创建；RustFS 侧需要保证 access key / secret key 有建桶和读写权限。
 - 非 AWS 的 S3 兼容服务一般保持 `S3_FORCE_PATH_STYLE=true`。
 
+### RTC / LiveKit
+
+LiveKit 的连接地址和凭据随部署环境变化，镜像里的 `config/aim-rtc.yml` 不保存可用地址或密钥，由 `entrypoint.sh` 从 `RTC_*` 环境变量渲染。**`AIMENV_AIM_RTC_LIVEKITAPISECRET` 已废弃，统一改为 `RTC_LIVEKITAPISECRET`。**
+
+| 环境变量 | 必填 | 说明 |
+| --- | --- | --- |
+| `RTC_ENABLE` | 否 | 是否开启通话，默认 `true`；设为 `false` 时下面四项都可留空 |
+| `RTC_LIVEKITURL` | 开启通话时必填 | **客户端**连接的 LiveKit 信号地址，`wss://livekit.example.com` 或 `ws://<host>:7880`；必须是浏览器/手机可达地址 |
+| `RTC_LIVEKITAPIURL` | 建议必填 | **服务端**调用 LiveKit RoomService 的 `http(s)` 地址，容器内必须可达，例如 `http://host.docker.internal:7880` 或 `http://livekit:7880`。留空时由 `RTC_LIVEKITURL` 推导，容器内可能不可达 |
+| `RTC_LIVEKITAPIKEY` | 开启通话时必填 | LiveKit API Key（不是 Secret） |
+| `RTC_LIVEKITAPISECRET` | 开启通话时必填 | LiveKit API Secret，只注入服务端，绝不能下发客户端 |
+
+示例：
+
+```dotenv
+RTC_ENABLE=true
+RTC_LIVEKITURL=wss://livekit.example.com
+RTC_LIVEKITAPIURL=http://host.docker.internal:7880
+RTC_LIVEKITAPIKEY=your-livekit-api-key
+RTC_LIVEKITAPISECRET=your-livekit-api-secret
+```
+
+注意：
+
+- `RTC_LIVEKITURL` 与 `RTC_LIVEKITAPIURL` 可以不同：前者给客户端连，后者给容器内服务端连。
+- LiveKit 服务端 Webhook（`POST /rtc/webhook/livekit`）依赖 `RTC_LIVEKITAPIKEY` / `RTC_LIVEKITAPISECRET` 验签，请保证与 LiveKit 服务端配置的 key/secret 一致。
+- 直接运行二进制同样读取 `RTC_*` 环境变量（`aim-rtc.yml` 对应环境变量前缀为 `RTC`），启动时若缺少必填项会直接报错并明确提示变量名。
+
+### 离线推送
+
+`aim-push.yml` 也由 `entrypoint.sh` 渲染，默认关闭，不影响 IM 在线消息链路：
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `PUSH_ENABLE` | `none`（默认关闭）/ `getui` / `jpush` |
+| `PUSH_GETUI_APPKEY` / `PUSH_GETUI_MASTERSECRET` | 启用 `getui` 时必填 |
+| `PUSH_JPUSH_APPKEY` / `PUSH_JPUSH_MASTERSECRET` | 启用 `jpush` 时必填 |
+| `PUSH_JPUSH_PUSHURL` | 可选，自定义 JPush 推送地址 |
+
 ### 同机部署时怎么填地址
 
 `docker-compose.yml` 已加入：
@@ -165,7 +206,9 @@ docker compose up -d
 
 | 现象 | 排查 |
 |---|---|
-| 容器启动即退出 | `docker logs aim-server` 看是否缺少必填环境变量或配置渲染失败；报 `缺少环境变量 X` 就补 `.env` |
+| 容器启动即退出 | `docker logs aim-server` 看是否缺少必填环境变量或配置渲染失败；报 `缺少环境变量 X` 就补 `.env`，其中通话相关检查 `RTC_LIVEKITURL` / `RTC_LIVEKITAPIKEY` / `RTC_LIVEKITAPISECRET` |
+| 容器启动报 `aim-rtc.yml: livekitAPISecret is empty` | 确认 `.env` 已改为 `RTC_LIVEKITAPISECRET`（旧名称 `AIMENV_AIM_RTC_LIVEKITAPISECRET` 不再生效），并用 `docker compose up -d --force-recreate` 重建容器 |
+| 通话发起报 `rtc disabled or livekit not configured` | 检查 `RTC_ENABLE=true` 以及 `RTC_LIVEKITURL` / `RTC_LIVEKITAPIKEY` 是否传入容器；必要时设置 `RTC_LIVEKITAPIURL` 为容器内可达地址 |
 | 报“配置目录不可写” | 配置目录被只读挂载；去掉 `:ro` 或用 `AIM_CONFIG_DIR` 指向可写目录 |
 | 想进容器手工排查 | `docker run --rm -it --env-file .env <image> /bin/sh`（传参数会跳过启动脚本，直接执行该命令） |
 | API 起来了但消息发不出去 | Kafka advertised listener、`KAFKA_ADDRESS`、topic 自动创建 |

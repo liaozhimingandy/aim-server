@@ -110,6 +110,98 @@ forcePathStyle: ${S3_FORCE_PATH_STYLE:-true}
 publicRead: ${S3_PUBLIC_READ:-false}
 EOF
 
+# RTC / LiveKit：镜像内不写死 LiveKit 地址与密钥，统一通过 RTC_* 环境变量渲染。
+RTC_ENABLE=$(printf '%s' "${RTC_ENABLE:-true}" | tr '[:upper:]' '[:lower:]')
+case "$RTC_ENABLE" in
+  false|0|no|off) RTC_ENABLE=false ;;
+  *) RTC_ENABLE=true ;;
+esac
+if [ "$RTC_ENABLE" = "true" ]; then
+  require RTC_LIVEKITURL
+  require RTC_LIVEKITAPIKEY
+  require RTC_LIVEKITAPISECRET
+  if [ -z "${RTC_LIVEKITAPIURL:-}" ]; then
+    log "提示：未设置 RTC_LIVEKITAPIURL，服务端将从 RTC_LIVEKITURL 推导；容器内不可达时请显式配置"
+  fi
+fi
+
+cat > "$CONFIG_DIR/aim-rtc.yml" <<EOF
+enable: ${RTC_ENABLE}
+livekitURL: "${RTC_LIVEKITURL:-}"
+livekitAPIURL: "${RTC_LIVEKITAPIURL:-}"
+livekitAPIKey: "${RTC_LIVEKITAPIKEY:-}"
+livekitAPISecret: "${RTC_LIVEKITAPISECRET:-}"
+roomPrefix: "aim"
+callTimeoutSeconds: 45
+tokenTTLSeconds: 600
+limits:
+  audio:
+    maxParticipants: 9
+  video:
+    maxParticipants: 9
+  disconnectGraceSeconds: 30
+webhook:
+  enabled: true
+  maxBodyBytes: 1048576
+  timeoutSeconds: 5
+  maxConcurrency: 16
+  maxAttempts: 5
+  retryBackoffSeconds: 5
+reconcile:
+  enabled: true
+  intervalSeconds: 15
+  queryTimeoutSeconds: 5
+  missingRounds: 2
+  cleanupMaxAttempts: 8
+  cleanupRetrySeconds: 5
+EOF
+
+# 离线推送：默认 none 关闭；启用 getui/jpush 时才校验对应凭据。
+PUSH_ENABLE=$(printf '%s' "${PUSH_ENABLE:-none}" | tr '[:upper:]' '[:lower:]')
+case "$PUSH_ENABLE" in
+  getui)
+    require PUSH_GETUI_APPKEY
+    require PUSH_GETUI_MASTERSECRET
+    ;;
+  jpush)
+    require PUSH_JPUSH_APPKEY
+    require PUSH_JPUSH_MASTERSECRET
+    ;;
+esac
+
+cat > "$CONFIG_DIR/aim-push.yml" <<EOF
+rpc:
+  registerIP:
+  listenIP: 0.0.0.0
+  autoSetPorts: false
+  ports: [ 10170, 10171, 10172, 10173, 10174, 10175, 10176, 10177, 10178, 10179, 10180, 10181, 10182, 10183, 10184, 10185 ]
+prometheus:
+  enable: true
+  ports: [ 12170, 12171, 12172, 12173, 12174, 12175, 12176, 12177, 12178, 12179, 12180, 12182, 12183, 12184, 12185, 12186 ]
+maxConcurrentWorkers: 3
+enable: "${PUSH_ENABLE}"
+geTui:
+  pushUrl: "https://restapi.getui.com/v2/\$appId"
+  masterSecret: "${PUSH_GETUI_MASTERSECRET:-}"
+  appKey: "${PUSH_GETUI_APPKEY:-}"
+  intent: "${PUSH_GETUI_INTENT:-}"
+  channelID: "${PUSH_GETUI_CHANNELID:-}"
+  channelName: "${PUSH_GETUI_CHANNELNAME:-}"
+fcm:
+  filePath: "${PUSH_FCM_FILEPATH:-}"
+  authURL: "${PUSH_FCM_AUTHURL:-}"
+jpush:
+  appKey: "${PUSH_JPUSH_APPKEY:-}"
+  masterSecret: "${PUSH_JPUSH_MASTERSECRET:-}"
+  pushURL: "${PUSH_JPUSH_PUSHURL:-}"
+  pushIntent: "${PUSH_JPUSH_PUSHINTENT:-}"
+iosPush:
+  pushSound: "${PUSH_IOS_PUSHSOUND:-xxx}"
+  badgeCount: true
+  production: ${PUSH_IOS_PRODUCTION:-false}
+fullUserCache: true
+EOF
+
 cat > "$CONFIG_DIR/share.yml" <<EOF
 secret: "${SHARE_SECRET}"
 rpcRegisterName:

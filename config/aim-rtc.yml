@@ -1,14 +1,16 @@
 # AIM 通话（RTC）配置。服务端是唯一签发 LiveKit Token 的一方，
 # LiveKit API Secret 只允许出现在服务端配置里，客户端永远不接触。
 enable: true
-# 下发给浏览器的 LiveKit 信号地址。浏览器跑在用户本机，因此用 127.0.0.1。
+# 下发给客户端（浏览器/移动端）的 LiveKit 信号地址，必须通过环境变量 RTC_LIVEKITURL 注入，
+# 例如 wss://livekit.example.com 或 ws://192.168.x.x:7880；不同部署环境取值不同，禁止写死。
 # 容器的 aim-api 只负责签发 Token，不需要自己连 LiveKit。
-livekitURL: ws://192.168.0.105:7880
-# 服务端回收 Room 时调用 LiveKit RoomService 的内部地址（容器内访问宿主端口）。
-# 留空则从 livekitURL 推导，但 ws:// 推导出的地址在容器内不可达，生产请显式配置。
-livekitAPIURL: http://host.docker.internal:7880
-livekitAPIKey: devkey
-# LiveKit API Secret 只能通过环境变量 AIMENV_AIM_RTC_LIVEKITAPISECRET 注入，
+livekitURL: ""
+# 服务端回收 Room、查询状态时调用 LiveKit RoomService 的内部地址，通过 RTC_LIVEKITAPIURL 注入。
+# 留空则从 livekitURL 推导，但 ws:// 推导出的地址在容器内可能不可达，生产请显式配置。
+livekitAPIURL: ""
+# LiveKit API Key，通过环境变量 RTC_LIVEKITAPIKEY 注入（非密钥，仍需按环境配置）。
+livekitAPIKey: ""
+# LiveKit API Secret 只能通过环境变量 RTC_LIVEKITAPISECRET 注入，
 # 仓库内不保存任何真实密钥。缺失时 aim-api 会在启动阶段直接失败，不会退回默认值。
 livekitAPISecret: ""
 # 每次通话独立 room：<prefix>-<call_id>

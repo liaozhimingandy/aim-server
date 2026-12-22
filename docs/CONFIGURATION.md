@@ -11,7 +11,8 @@
 | `aim-api.yml` | API 监听端口、Prometheus、限流 |
 | `aim-msggateway.yml` | WS 端口、gRPC 端口、长连接参数 |
 | `aim-msgtransfer.yml` | Kafka 消费并发、批处理参数 |
-| `aim-push.yml` | 推送并发、离线推送 provider |
+| `aim-push.yml` | 推送并发、离线推送 provider（默认 `enable: none`） |
+| `aim-rtc.yml` | 通话 RTC / LiveKit 地址、API Key/Secret、房间与超时、Webhook 与对账参数 |
 | `aim-crontask.yml` | 定时任务开关与周期 |
 | `aim-rpc-*.yml` | 各 RPC 端口与业务开关 |
 | `aim-rpc-qr.yml` | QR 邀请凭证 RPC（默认 gRPC 10340 / Prometheus 12340） |
@@ -58,9 +59,10 @@ static:
 | `msgtransfer` 并发 | `aim-msgtransfer.yml` | 影响批处理吞吐与重复窗口 |
 | `postgres.host` / `port` / `database` | `postgres.yml` | 隔离环境 `127.0.0.1:15432`，库名 `aim` |
 | `objectStorage.publicRead` | `object-storage.yml` | `false` 时必须使用预签名 URL 下载 |
-| `objectStorage.endpoint` / `externalAddress` | `object-storage.yml` | 分别为服务端访问与客户端访问地址，二者可不同 |
+| `objectStorage.endpoint` / `publicEndpoint` | `object-storage.yml` | 分别为服务端访问与客户端访问地址，二者可不同 |
 | `AIM_QR_BASE_URL` | 环境变量 | QR 邀请完整链接基础地址；为空返回 `/invite/{token}` |
 | `AIM_QR_MAX_GROUP_MEMBERS` | 环境变量 | 二维码入群校验的群成员上限，默认 500 |
+| `RTC_LIVEKITURL` / `RTC_LIVEKITAPIURL` 等 | 环境变量 | 通话 LiveKit 地址与凭据，详见第 7 节 |
 
 ## 4. 环境差异
 
@@ -106,3 +108,46 @@ export AIMENV_POSTGRES_MAX_OPEN_CONNS=20
 ```
 
 覆盖逻辑在 `pkg/common/config/postgres_env.go` 中显式绑定，回归测试见 `postgres_env_test.go`。
+
+## 7. RTC / LiveKit 环境变量
+
+`aim-rtc.yml` 的环境变量前缀为 `RTC`（不是 `AIMENV_AIM_RTC`），连接地址和密钥禁止写死在配置文件里。环境变量优先级高于 `config/aim-rtc.yml`，容器部署时由 `deploy/standalone/entrypoint.sh` 渲染到 `/aim-server/config/aim-rtc.yml`。
+
+| 键 | 环境变量 | 说明 |
+| --- | --- | --- |
+| `enable` | `RTC_ENABLE` | 是否开启通话，默认 `true`；设为 `false` 时不校验 LiveKit 连接配置 |
+| `livekitURL` | `RTC_LIVEKITURL` | 下发给客户端（浏览器/手机）的 LiveKit ws(s) 地址，如 `wss://livekit.example.com` |
+| `livekitAPIURL` | `RTC_LIVEKITAPIURL` | 服务端访问 LiveKit RoomService 的 http(s) 地址，如 `http://host.docker.internal:7880`；留空时由 `livekitURL` 推导，容器内通常需要显式配置 |
+| `livekitAPIKey` | `RTC_LIVEKITAPIKEY` | LiveKit API Key |
+| `livekitAPISecret` | `RTC_LIVEKITAPISECRET` | LiveKit API Secret，只允许服务端持有 |
+
+要求与提示：
+
+- `RTC_ENABLE=true` 时 `RTC_LIVEKITURL`、`RTC_LIVEKITAPIKEY`、`RTC_LIVEKITAPISECRET` 任一为空，`aim-api` 启动阶段直接失败，错误信息会给出对应环境变量名。
+- 旧变量名 `AIMENV_AIM_RTC_LIVEKITAPISECRET` 已废弃，需迁移为 `RTC_LIVEKITAPISECRET`。
+- LiveKit Webhook 使用同一组 `RTC_LIVEKITAPIKEY` / `RTC_LIVEKITAPISECRET` 验签，必须与 LiveKit 服务端配置一致。
+- 本地直接运行 `aim-api` 时示例：
+
+```bash
+export RTC_ENABLE=true
+export RTC_LIVEKITURL=wss://livekit.example.com
+export RTC_LIVEKITAPIURL=http://127.0.0.1:7880
+export RTC_LIVEKITAPIKEY=your-key
+export RTC_LIVEKITAPISECRET=your-secret
+```
+
+回归测试见 `pkg/common/config/load_config_test.go`、`pkg/common/cmd/rtc_config_test.go`。
+
+## 8. 离线推送环境变量
+
+`aim-push.yml` 默认 `enable: none`（不启用离线推送）。启用时可通过 `PUSH_*` 环境变量覆盖：
+
+| 键 | 环境变量 | 说明 |
+| --- | --- | --- |
+| `enable` | `PUSH_ENABLE` | `none` / `getui` / `jpush` |
+| `geTui.appKey` / `geTui.masterSecret` | `PUSH_GETUI_APPKEY` / `PUSH_GETUI_MASTERSECRET` | 启用 `getui` 时必填 |
+| `geTui.intent` / `geTui.channelID` / `geTui.channelName` | `PUSH_GETUI_INTENT` / `PUSH_GETUI_CHANNELID` / `PUSH_GETUI_CHANNELNAME` | 个推 Android 通知配置（可选） |
+| `jpush.appKey` / `jpush.masterSecret` | `PUSH_JPUSH_APPKEY` / `PUSH_JPUSH_MASTERSECRET` | 启用 `jpush` 时必填 |
+| `jpush.pushURL` / `jpush.pushIntent` | `PUSH_JPUSH_PUSHURL` / `PUSH_JPUSH_PUSHINTENT` | JPush 推送地址与 Intent（可选） |
+
+容器部署的完整变量样例见 `deploy/standalone/.env.example`。

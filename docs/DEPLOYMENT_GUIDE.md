@@ -64,9 +64,10 @@ done
 | `postgres.yml` | `host` / `port` / `database` / `username` / `password` |
 | `redis.yml` | 地址、密码、DB 号 |
 | `kafka.yml` | `address`、三个 topic 与消费组名 |
-| `object-storage.yml` | `endpoint`、`accessKeyID`、`secretAccessKey`、`bucket`、`publicRead`、`internalAddress`/`externalAddress` |
+| `object-storage.yml` | `endpoint`、`accessKeyID`、`secretAccessKey`、`bucket`、`publicRead`、`publicEndpoint` |
 | `log.yml` | `storageLocation`（日志目录），生产建议 JSON 格式 + 按天轮转 |
-| `aim-api.yml` | 监听端口、CORS、压缩级别 |
+| `aim-api.yml` | 监听端口、Logto 认证参数、压缩级别 |
+| `aim-rtc.yml` | LiveKit 连接地址与密钥（推荐通过 `RTC_*` 环境变量注入，见下文） |
 | `aim-msggateway.yml` | `longConnSvr.ports`（WS）、`rpc.ports`（gRPC）、最大连接数与包长 |
 
 ### PostgreSQL 环境变量覆盖
@@ -89,6 +90,22 @@ done
 | `migrateOnStart` | `AIMENV_POSTGRES_MIGRATE_ON_START` |
 
 连接池参数在 `pg.Open` 中真实生效（`MaxConnLifetime` / `MaxConnIdleTime` 均转换为 pgx 配置），不再是"配置了但没使用"的装饰项。
+
+### RTC / LiveKit 环境变量覆盖
+
+`aim-rtc.yml` 的环境变量前缀为 `RTC`，连接地址和凭据必须按部署环境注入，不能写死在镜像或仓库配置中。旧名 `AIMENV_AIM_RTC_LIVEKITAPISECRET` 已废弃。
+
+| 键 | 环境变量 | 说明 |
+| --- | --- | --- |
+| `enable` | `RTC_ENABLE` | 是否开启通话，默认 `true` |
+| `livekitURL` | `RTC_LIVEKITURL` | 客户端连接的 LiveKit ws(s) 地址，如 `wss://livekit.example.com` |
+| `livekitAPIURL` | `RTC_LIVEKITAPIURL` | 服务端访问 LiveKit RoomService 的 http(s) 地址；留空由 `livekitURL` 推导，容器部署建议显式配置 |
+| `livekitAPIKey` | `RTC_LIVEKITAPIKEY` | LiveKit API Key |
+| `livekitAPISecret` | `RTC_LIVEKITAPISECRET` | LiveKit API Secret，仅服务端持有 |
+
+`RTC_ENABLE=true` 时缺少 `RTC_LIVEKITURL` / `RTC_LIVEKITAPIKEY` / `RTC_LIVEKITAPISECRET` 任一变量，`aim-api` 会在启动阶段直接失败并提示变量名。单服务容器部署的完整环境变量见 `deploy/standalone/.env.example` 与 `deploy/standalone/README.md`。
+
+离线推送 `aim-push.yml` 默认 `enable: none`，可通过 `PUSH_ENABLE`（`none` / `getui` / `jpush`）及对应厂商凭据启用，详见 `docs/CONFIGURATION.md` 第 8 节。
 
 ## 4. 部署方式 A：单机进程（当前已验证形态）
 

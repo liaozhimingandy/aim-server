@@ -4,7 +4,7 @@ name: aim-server
 # 地址和凭证全部通过同目录下的 .env 注入，不在本文件里启动任何中间件。
 services:
   aim-server:
-    image: ${AIM_SERVER_IMAGE:-registry.cn-hangzhou.aliyuncs.com/aim/aim-server:main}
+    image: ${AIM_SERVER_IMAGE:-registry.cn-hangzhou.aliyuncs.com/liaozhiming/aim-server:27.0.0-beta}
     container_name: ${AIM_SERVER_CONTAINER_NAME:-prod-aim-server-api-01}
     restart: unless-stopped
     init: true
@@ -67,10 +67,29 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
       S3_PUBLIC_READ: ${S3_PUBLIC_READ:-false}
 
+      # RTC / LiveKit（由 entrypoint 渲染到 aim-rtc.yml）
+      RTC_ENABLE: ${RTC_ENABLE:-true}
+      RTC_LIVEKITURL: ${RTC_LIVEKITURL:-}
+      RTC_LIVEKITAPIURL: ${RTC_LIVEKITAPIURL:-}
+      RTC_LIVEKITAPIKEY: ${RTC_LIVEKITAPIKEY:-}
+      RTC_LIVEKITAPISECRET: ${RTC_LIVEKITAPISECRET:-}
+
+      # 离线推送（可选；PUSH_ENABLE=none 时关闭）
+      PUSH_ENABLE: ${PUSH_ENABLE:-none}
+      PUSH_GETUI_APPKEY: ${PUSH_GETUI_APPKEY:-}
+      PUSH_GETUI_MASTERSECRET: ${PUSH_GETUI_MASTERSECRET:-}
+      PUSH_GETUI_INTENT: ${PUSH_GETUI_INTENT:-}
+      PUSH_GETUI_CHANNELID: ${PUSH_GETUI_CHANNELID:-}
+      PUSH_GETUI_CHANNELNAME: ${PUSH_GETUI_CHANNELNAME:-}
+      PUSH_JPUSH_APPKEY: ${PUSH_JPUSH_APPKEY:-}
+      PUSH_JPUSH_MASTERSECRET: ${PUSH_JPUSH_MASTERSECRET:-}
+      PUSH_JPUSH_PUSHURL: ${PUSH_JPUSH_PUSHURL:-}
+      PUSH_JPUSH_PUSHINTENT: ${PUSH_JPUSH_PUSHINTENT:-}
+
       # AIM 自身
       SHARE_SECRET: ${SHARE_SECRET:?请在 .env 中设置 SHARE_SECRET}
       IM_ADMIN_USER_ID: ${IM_ADMIN_USER_ID:-imAdmin}
-      # 二维码/邀请链接前缀，例如 https://im.alsoapp.com
+      # 二维码/邀请链接前缀，例如 https://aim.alsoapp.com
       AIM_QR_BASE_URL: ${AIM_QR_BASE_URL:-https://aim.alsoapp.com}
 
       # 日志

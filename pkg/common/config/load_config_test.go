@@ -36,13 +36,79 @@ func TestObjectStorageWithoutSecretFailsFast(t *testing.T) {
 	assert.NotNil(t, err, "missing object storage secret must refuse to start")
 }
 
-func TestRTCWithoutLiveKitSecretFailsFast(t *testing.T) {
-	t.Setenv("AAIMENV_AIM_RTC_LIVEKITAPISECRET", "")
+func TestLoadRTCConfigFromRTCEnv(t *testing.T) {
+	t.Setenv("RTC_ENABLE", "true")
+	t.Setenv("RTC_LIVEKITURL", "wss://livekit.prod.example.com")
+	t.Setenv("RTC_LIVEKITAPIURL", "http://livekit-internal:7880")
+	t.Setenv("RTC_LIVEKITAPIKEY", "prod-key")
+	t.Setenv("RTC_LIVEKITAPISECRET", "prod-secret")
+
 	var rtc RTC
-	err := LoadConfig("../../../config/aim-rtc.yml", "AAIMENV_AIM_RTC", &rtc)
-	if rtc.Enable {
-		assert.NotNil(t, err, "RTC enabled without a signing secret must refuse to start")
+	err := LoadConfig("../../../config/aim-rtc.yml", "RTC", &rtc)
+	assert.NoError(t, err)
+	assert.True(t, rtc.Enable)
+	assert.Equal(t, "wss://livekit.prod.example.com", rtc.LiveKitURL)
+	assert.Equal(t, "http://livekit-internal:7880", rtc.LiveKitAPIURL)
+	assert.Equal(t, "prod-key", rtc.LiveKitAPIKey)
+	assert.Equal(t, "prod-secret", rtc.LiveKitAPISecret)
+}
+
+func TestRTCWithoutRequiredLiveKitSettingsFailsFast(t *testing.T) {
+	t.Setenv("RTC_ENABLE", "true")
+	t.Setenv("RTC_LIVEKITURL", "wss://livekit.prod.example.com")
+	t.Setenv("RTC_LIVEKITAPIURL", "http://livekit-internal:7880")
+	t.Setenv("RTC_LIVEKITAPIKEY", "prod-key")
+	t.Setenv("RTC_LIVEKITAPISECRET", "prod-secret")
+
+	cases := []struct {
+		name string
+		key  string
+	}{
+		{"missing livekitURL", "RTC_LIVEKITURL"},
+		{"missing livekitAPIKey", "RTC_LIVEKITAPIKEY"},
+		{"missing livekitAPISecret", "RTC_LIVEKITAPISECRET"},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.key, "")
+			var rtc RTC
+			err := LoadConfig("../../../config/aim-rtc.yml", "RTC", &rtc)
+			assert.Error(t, err, "RTC enabled without required LiveKit settings must refuse to start")
+		})
+	}
+}
+
+func TestRTCDisabledDoesNotRequireLiveKitSettings(t *testing.T) {
+	t.Setenv("RTC_ENABLE", "false")
+	t.Setenv("RTC_LIVEKITURL", "")
+	t.Setenv("RTC_LIVEKITAPIKEY", "")
+	t.Setenv("RTC_LIVEKITAPISECRET", "")
+
+	var rtc RTC
+	err := LoadConfig("../../../config/aim-rtc.yml", "RTC", &rtc)
+	assert.NoError(t, err)
+	assert.False(t, rtc.Enable)
+}
+
+func TestLoadPushConfigFromPUSHEnv(t *testing.T) {
+	t.Setenv("PUSH_ENABLE", "getui")
+	t.Setenv("PUSH_GETUI_APPKEY", "getui-app")
+	t.Setenv("PUSH_GETUI_MASTERSECRET", "getui-secret")
+
+	var push Push
+	err := LoadConfig("../../../config/aim-push.yml", "AIMENV_AIM_PUSH", &push)
+	assert.NoError(t, err)
+	assert.Equal(t, "getui", push.Enable)
+	assert.Equal(t, "getui-app", push.GeTui.AppKey)
+	assert.Equal(t, "getui-secret", push.GeTui.MasterSecret)
+}
+
+func TestPushDisabledByDefault(t *testing.T) {
+	t.Setenv("PUSH_ENABLE", "")
+	var push Push
+	err := LoadConfig("../../../config/aim-push.yml", "AIMENV_AIM_PUSH", &push)
+	assert.NoError(t, err)
+	assert.Equal(t, "none", push.Enable)
 }
 
 func TestLoadWebhooksConfig(t *testing.T) {

@@ -11,7 +11,9 @@ import (
 // empty or default credential.
 //
 // Secrets are supplied through environment variables (viper AutomaticEnv):
-//   - AIMENV_AIM_RTC_LIVEKITAPISECRET
+//   - RTC_LIVEKITAPISECRET
+//   - RTC_LIVEKITAPIKEY
+//   - RTC_LIVEKITURL
 //   - AIMENV_OBJECT_STORAGE_SECRETACCESSKEY
 func (o *ObjectStorage) ValidateSecurity() error {
 	if strings.TrimSpace(o.SecretAccessKey) == "" {
@@ -24,13 +26,20 @@ func (o *ObjectStorage) ValidateSecurity() error {
 }
 
 // ValidateSecurity refuses to start RTC when LiveKit is enabled without a
-// signing secret, because every call token would otherwise be unsigned.
+// signing secret or required connection settings, because every call token
+// would otherwise be unsigned or clients would receive an unusable URL.
 func (r *RTC) ValidateSecurity() error {
 	if !r.Enable {
 		return nil
 	}
+	if strings.TrimSpace(r.LiveKitURL) == "" {
+		return fmt.Errorf("aim-rtc.yml: livekitURL is empty; set RTC_LIVEKITURL")
+	}
+	if strings.TrimSpace(r.LiveKitAPIKey) == "" {
+		return fmt.Errorf("aim-rtc.yml: livekitAPIKey is empty; set RTC_LIVEKITAPIKEY")
+	}
 	if strings.TrimSpace(r.LiveKitAPISecret) == "" {
-		return fmt.Errorf("aim-rtc.yml: livekitAPISecret is empty; set AIMENV_AIM_RTC_LIVEKITAPISECRET")
+		return fmt.Errorf("aim-rtc.yml: livekitAPISecret is empty; set RTC_LIVEKITAPISECRET")
 	}
 	return nil
 }
