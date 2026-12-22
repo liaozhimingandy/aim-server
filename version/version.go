@@ -13,7 +13,7 @@ import (
 // Base is the global AIM version shared with the SDK. Changing a release
 // means changing this constant and the mirrored `version/version` file
 // together; a unit test enforces that both stay identical.
-const Base = "26.12.0-beta"
+const Base = "27.0.0-beta"
 
 //go:embed version
 var embedded string

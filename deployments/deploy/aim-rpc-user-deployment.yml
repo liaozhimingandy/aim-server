@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: user-rpc-server-container
-          image: aim/aim-rpc-user:v26.12.0-beta
+          image: aim/aim-rpc-user:v27.0.0-beta
           env:
             - name: CONFIG_PATH
               value: "/config"

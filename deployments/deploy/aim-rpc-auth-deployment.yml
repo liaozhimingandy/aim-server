@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: auth-rpc-server-container
-          image: aim/aim-rpc-auth:v26.12.0-beta
+          image: aim/aim-rpc-auth:v27.0.0-beta
           imagePullPolicy: Never
           env:
             - name: CONFIG_PATH

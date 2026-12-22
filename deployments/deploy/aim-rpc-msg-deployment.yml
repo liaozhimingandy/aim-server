@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: msg-rpc-server-container
-          image: aim/aim-rpc-msg:v26.12.0-beta
+          image: aim/aim-rpc-msg:v27.0.0-beta
           env:
             - name: CONFIG_PATH
               value: "/config"
