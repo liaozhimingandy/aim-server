@@ -23,6 +23,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/msgprocessor"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/sdkws"
@@ -298,13 +299,49 @@ func (c *Client) PushMessage(ctx context.Context, msgData *sdkws.MsgData) error 
 }
 
 func (c *Client) KickOnlineMessage() error {
+	return c.KickOnlineMessageWithReason("")
+}
+
+// KickOnlineMessageWithReason 发送踢线消息后关闭连接。
+// 复用 Resp 既有 errCode/errMsg/data 字段返回明确原因，不修改 protobuf，兼容旧客户端。
+func (c *Client) KickOnlineMessageWithReason(reason string) error {
 	resp := Resp{
 		ReqIdentifier: WSKickOnlineMsg,
 	}
-	log.ZDebug(c.ctx, "KickOnlineMessage debug ")
-	err := c.writeBinaryMsg(resp)
+	switch reason {
+	case "account_disabled":
+		resp.ErrCode = servererrs.AccountDisabledError
+		resp.ErrMsg = "account has been disabled"
+		resp.Data = []byte(`{"reason":"account_disabled"}`)
+	case "admin_force_logout":
+		resp.ErrCode = servererrs.TokenKickedError
+		resp.ErrMsg = "account has been forced offline by administrator"
+		resp.Data = []byte(`{"reason":"admin_force_logout"}`)
+	}
+	log.ZDebug(c.ctx, "KickOnlineMessage debug ", "reason", reason)
+	err := c.writeBinaryMsgSync(resp)
 	c.close()
 	return err
+}
+
+func (c *Client) writeBinaryMsgSync(resp Resp) error {
+	if c.closed.Load() {
+		return nil
+	}
+	encodedBuf, err := c.Encoder.Encode(resp)
+	if err != nil {
+		return err
+	}
+	c.w.Lock()
+	defer c.w.Unlock()
+	if c.IsCompress {
+		resultBuf, compressErr := c.longConnServer.CompressWithPool(encodedBuf)
+		if compressErr != nil {
+			return compressErr
+		}
+		return c.conn.WriteMessageSync(resultBuf)
+	}
+	return c.conn.WriteMessageSync(encodedBuf)
 }
 
 func (c *Client) PushUserOnlineStatus(data []byte) error {

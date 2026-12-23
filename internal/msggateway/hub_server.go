@@ -33,6 +33,7 @@ import (
 	"github.com/aim-im/aim-tools/mq/memamq"
 	"github.com/aim-im/aim-tools/utils/datautil"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func (s *Server) InitServer(ctx context.Context, config *Config, disCov discovery.SvcDiscoveryRegistry, server *grpc.Server) error {
@@ -218,20 +219,32 @@ func (s *Server) SuperGroupOnlineBatchPushOneMsg(ctx context.Context, req *msgga
 }
 
 func (s *Server) KickUserOffline(ctx context.Context, req *msggateway.KickUserOfflineReq) (*msggateway.KickUserOfflineResp, error) {
+	reason := ""
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if vals := md.Get(KickReasonMetadataKey); len(vals) > 0 {
+			reason = vals[0]
+		}
+	}
 	for _, v := range req.KickUserIDList {
-		clients, _, ok := s.LongConnServer.GetUserPlatformCons(v, int(req.PlatformID))
-		if !ok {
+		var clients []*Client
+		var ok bool
+		if req.PlatformID == 0 {
+			// PlatformID=0 表示该用户全部平台的所有已连接设备（账号禁用/强制下线使用）。
+			clients, ok = s.LongConnServer.GetUserAllCons(v)
+		} else {
+			clients, _, ok = s.LongConnServer.GetUserPlatformCons(v, int(req.PlatformID))
+		}
+		if !ok || len(clients) == 0 {
 			log.ZDebug(ctx, "conn not exist", "userID", v, "platformID", req.PlatformID)
 			continue
 		}
 
 		for _, client := range clients {
-			log.ZDebug(ctx, "kick user offline", "userID", v, "platformID", req.PlatformID, "client", client)
-			if err := client.longConnServer.KickUserConn(client); err != nil {
-				log.ZWarn(ctx, "kick user offline failed", err, "userID", v, "platformID", req.PlatformID)
+			log.ZDebug(ctx, "kick user offline", "userID", v, "platformID", client.PlatformID, "reason", reason)
+			if err := client.longConnServer.KickUserConnWithReason(client, reason); err != nil {
+				log.ZWarn(ctx, "kick user offline failed", err, "userID", v, "platformID", client.PlatformID)
 			}
 		}
-		continue
 	}
 
 	return &msggateway.KickUserOfflineResp{}, nil

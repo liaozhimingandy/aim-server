@@ -223,9 +223,11 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 
 	// Logto 统一认证 / AIM 令牌 / 设备管理 / 扫码登录
 	// 说明：这一组走 AIM 自己的会话与设备模型，和上面的管理员代发 token 链路并存。
-	if authn, err := NewAuthnApi(ctx, config, client); err != nil {
+	var authn *AuthnApi
+	if created, err := NewAuthnApi(ctx, config, client); err != nil {
 		log.ZWarn(ctx, "unified auth (logto) disabled", err)
 	} else {
+		authn = created
 		authGroup := r.Group("/auth")
 		// 不需要 AIM 登录态的接口：Logto 交换、刷新、扫码发起/轮询/取消。
 		// 它们各自有自己的凭据（Logto Token / Refresh Token / poll_secret），由业务层校验。
@@ -341,8 +343,10 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 	}
 
 	// RTC：通话状态机与 LiveKit token 签发。媒体面由 LiveKit 承担。
+	var rtcService *rtcsvc.Service
 	{
-		rtcService, err := rtcsvc.New(ctx, config.Postgres, config.RTC)
+		var err error
+		rtcService, err = rtcsvc.New(ctx, config.Postgres, config.RTC)
 		if err != nil {
 			return nil, err
 		}
@@ -380,6 +384,21 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		rtcGroup.POST("/group/report_connection", rtcAPI.ReportGroupConnection)
 		// 第五阶段：LiveKit 服务端 Webhook（走 LiveKit JWT 验签，不走 AIM 用户 token）。
 		rtcGroup.POST("/webhook/livekit", rtcAPI.LiveKitWebhook)
+	}
+
+	// 管理员用户账号控制 API：禁用/恢复/状态/封禁记录/会话/强制下线。
+	// 对外由 aim-api（10002）直接提供；API Gateway/反向代理必须保留 /admin/users/* 原路径转发。
+	if adminAPI, err := newAdminUserAPI(ctx, config, client, authn, rtcService); err != nil {
+		return nil, err
+	} else {
+		adminGroup := r.Group("/admin/users")
+		adminGroup.Use(ginAdminAuth(rpcli.NewAuthClient(authConn)))
+		adminGroup.POST("/:user_id/disable", adminAPI.DisableUser)
+		adminGroup.POST("/:user_id/enable", adminAPI.EnableUser)
+		adminGroup.GET("/:user_id/status", adminAPI.GetUserStatus)
+		adminGroup.GET("/:user_id/ban-records", adminAPI.GetBanRecords)
+		adminGroup.GET("/:user_id/sessions", adminAPI.GetSessions)
+		adminGroup.POST("/:user_id/force-logout", adminAPI.ForceLogout)
 	}
 
 	{

@@ -18,12 +18,15 @@ var ErrWriteFull = fmt.Errorf("websocket write buffer full,close connection")
 type ClientConn interface {
 	ReadMessage() ([]byte, error)
 	WriteMessage(message []byte) error
+	// WriteMessageSync 写入二进制帧并等待写循环完成底层 WebSocket 写，供踢线消息在 close 前使用。
+	WriteMessageSync(message []byte) error
 	Close() error
 }
 
 type websocketMessage struct {
 	MessageType int
 	Data        []byte
+	Done        chan error
 }
 
 func NewWebSocketClientConn(conn *websocket.Conn, readLimit int64, readTimeout time.Duration, pingInterval time.Duration) ClientConn {
@@ -66,6 +69,32 @@ func (c *websocketClientConn) WriteMessage(message []byte) error {
 	return c.writeMessage(websocket.BinaryMessage, message)
 }
 
+func (c *websocketClientConn) WriteMessageSync(message []byte) error {
+	if errPtr := c.err.Load(); errPtr != nil {
+		return *errPtr
+	}
+	done := make(chan error, 1)
+	select {
+	case c.writer <- &websocketMessage{MessageType: websocket.BinaryMessage, Data: message, Done: done}:
+	case <-c.done:
+		if errPtr := c.err.Load(); errPtr != nil {
+			return *errPtr
+		}
+		return fmt.Errorf("websocket connection closed")
+	default:
+		return ErrWriteFull
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-c.done:
+		if errPtr := c.err.Load(); errPtr != nil {
+			return *errPtr
+		}
+		return fmt.Errorf("websocket connection closed")
+	}
+}
+
 func (c *websocketClientConn) Close() error {
 	_ = c.closeBy(fmt.Errorf("websocket connection closed"))
 	return nil
@@ -106,6 +135,9 @@ func (c *websocketClientConn) loopSend() {
 				err = c.conn.WriteMessage(msg.MessageType, msg.Data)
 			default:
 				err = c.conn.WriteControl(msg.MessageType, msg.Data, time.Time{})
+			}
+			if msg.Done != nil {
+				msg.Done <- err
 			}
 			if err != nil {
 				_ = c.closeBy(err)

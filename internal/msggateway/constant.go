@@ -16,6 +16,9 @@ package msggateway
 
 import "time"
 
+// KickReasonMetadataKey 由 API 通过 gRPC metadata 传入踢线原因，避免修改 protobuf 字段。
+const KickReasonMetadataKey = "x-aim-kick-reason"
+
 const (
 	WsUserID                = "sendID"
 	CommonUserID            = "userID"

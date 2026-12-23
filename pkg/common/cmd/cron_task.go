@@ -34,9 +34,10 @@ func NewCronTaskCmd() *CronTaskCmd {
 	var cronTaskConfig tools.CronTaskConfig
 	ret := &CronTaskCmd{cronTaskConfig: &cronTaskConfig}
 	ret.configMap = map[string]any{
-		AimCronTaskCfgFileName: &cronTaskConfig.CronTask,
-		ShareFileName:             &cronTaskConfig.Share,
-		DiscoveryConfigFilename:   &cronTaskConfig.Discovery,
+		AimCronTaskCfgFileName:  &cronTaskConfig.CronTask,
+		ShareFileName:           &cronTaskConfig.Share,
+		DiscoveryConfigFilename: &cronTaskConfig.Discovery,
+		PostgresConfigFileName:  &cronTaskConfig.PostgresConfig,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)

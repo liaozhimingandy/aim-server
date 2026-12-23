@@ -35,10 +35,11 @@ func NewAuthRpcCmd() *AuthRpcCmd {
 	var authConfig auth.Config
 	ret := &AuthRpcCmd{authConfig: &authConfig}
 	ret.configMap = map[string]any{
-		AimRPCAuthCfgFileName: &authConfig.RpcConfig,
-		RedisConfigFileName:      &authConfig.RedisConfig,
-		ShareFileName:            &authConfig.Share,
-		DiscoveryConfigFilename:  &authConfig.Discovery,
+		AimRPCAuthCfgFileName:   &authConfig.RpcConfig,
+		RedisConfigFileName:     &authConfig.RedisConfig,
+		ShareFileName:           &authConfig.Share,
+		DiscoveryConfigFilename: &authConfig.Discovery,
+		PostgresConfigFileName:  &authConfig.PostgresConfig,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)

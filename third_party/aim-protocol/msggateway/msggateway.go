@@ -36,7 +36,9 @@ func (x *GetUsersOnlineStatusReq) Check() error {
 }
 
 func (x *KickUserOfflineReq) Check() error {
-	if x.PlatformID < 1 || x.PlatformID > 9 {
+	// PlatformID=0 为服务端约定的“全平台（含 HarmonyOS 11）”踢线目标；
+	// 其余合法取值为 1..9 的单平台踢线与 11（HarmonyOS）。
+	if x.PlatformID != 0 && (x.PlatformID < 1 || x.PlatformID > 9) && x.PlatformID != 11 {
 		return errors.New("PlatformID is invalid")
 	}
 	if x.KickUserIDList == nil {

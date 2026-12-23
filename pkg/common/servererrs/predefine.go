@@ -29,6 +29,9 @@ var (
 	ErrRecordNotFound = errs.NewCodeError(RecordNotFoundError, "RecordNotFoundError")
 
 	ErrUserIDNotFound  = errs.NewCodeError(UserIDNotFoundError, "UserIDNotFoundError")
+	ErrAccountDisabled = errs.NewCodeError(AccountDisabledError, "AccountDisabledError")
+	ErrAccountDeleted  = errs.NewCodeError(AccountDeletedError, "AccountDeletedError")
+	ErrAccountProtected = errs.NewCodeError(AccountProtectedError, "AccountProtectedError")
 	ErrGroupIDNotFound = errs.NewCodeError(GroupIDNotFoundError, "GroupIDNotFoundError")
 	ErrGroupIDExisted  = errs.NewCodeError(GroupIDExisted, "GroupIDExisted")
 

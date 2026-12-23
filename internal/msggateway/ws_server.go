@@ -9,11 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"aim/aim-server/pkg/rpcli"
 	"github.com/aim-im/aim-tools/apiresp"
+	"github.com/gorilla/websocket"
 
-	"github.com/go-playground/validator/v10"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/webhook"
@@ -26,6 +25,7 @@ import (
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/mcontext"
 	"github.com/aim-im/aim-tools/utils/stringutil"
+	"github.com/go-playground/validator/v10"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -39,6 +39,7 @@ type LongConnServer interface {
 	Validate(s any) error
 	SetDiscoveryRegistry(ctx context.Context, client discovery.SvcDiscoveryRegistry, config *Config) error
 	KickUserConn(client *Client) error
+	KickUserConnWithReason(client *Client, reason string) error
 	UnRegister(c *Client)
 	SetKickHandlerInfo(i *kickHandler)
 	SubUserOnlineStatus(ctx context.Context, client *Client, data *Req) ([]byte, error)
@@ -323,8 +324,12 @@ func getRemoteAdders(client []*Client) string {
 }
 
 func (ws *WsServer) KickUserConn(client *Client) error {
+	return ws.KickUserConnWithReason(client, "")
+}
+
+func (ws *WsServer) KickUserConnWithReason(client *Client, reason string) error {
 	ws.clients.DeleteClients(client.UserID, []*Client{client})
-	return client.KickOnlineMessage()
+	return client.KickOnlineMessageWithReason(reason)
 }
 
 func (ws *WsServer) multiTerminalLoginChecker(clientOK bool, oldClients []*Client, newClient *Client) {

@@ -26,11 +26,13 @@ import (
 	"github.com/aim-im/aim-tools/utils/datautil"
 	"github.com/redis/go-redis/v9"
 
+	"aim/aim-server/pkg/auth/account"
 	"aim/aim-server/pkg/authverify"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
-	"aim/aim-server/pkg/common/storage/controller"
 	"aim/aim-server/pkg/common/storage/cache/cachekey"
+	"aim/aim-server/pkg/common/storage/controller"
+	"aim/aim-server/pkg/common/storage/database/pg"
 	pbauth "github.com/aim-im/aim-protocol/auth"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/msggateway"
@@ -48,13 +50,15 @@ type authServer struct {
 	RegisterCenter discovery.SvcDiscoveryRegistry
 	config         *Config
 	userClient     *rpcli.UserClient
+	accountGuard   *account.Guard
 }
 
 type Config struct {
-	RpcConfig   config.Auth
-	RedisConfig config.Redis
-	Share       config.Share
-	Discovery   config.Discovery
+	RpcConfig      config.Auth
+	RedisConfig    config.Redis
+	Share          config.Share
+	Discovery      config.Discovery
+	PostgresConfig config.Postgres
 }
 
 func Start(ctx context.Context, config *Config, client discovery.SvcDiscoveryRegistry, server *grpc.Server) error {
@@ -66,9 +70,15 @@ func Start(ctx context.Context, config *Config, client discovery.SvcDiscoveryReg
 	if err != nil {
 		return err
 	}
+	pgdb, err := pg.OpenShared(ctx, config.PostgresConfig)
+	if err != nil {
+		return errs.WrapMsg(err, "auth: postgres is required for account status guard")
+	}
+	accountGuard := account.NewGuard(pg.NewAccountStore(pgdb), rdb)
 	pbauth.RegisterAuthServer(server, &authServer{
 		RegisterCenter: client,
 		rdb:            rdb,
+		accountGuard:   accountGuard,
 		authDatabase: controller.NewAuthDatabase(
 			redis2.NewTokenCacheModel(rdb, config.RpcConfig.TokenPolicy.Expire),
 			config.Share.Secret,
@@ -122,6 +132,10 @@ func (s *authServer) GetUserToken(ctx context.Context, req *pbauth.GetUserTokenR
 	if authverify.IsManagerUserID(req.UserID, s.config.Share.IMAdminUserID) {
 		return nil, errs.ErrNoPermission.WrapMsg("don't get Admin token")
 	}
+	// 管理员代发用户 Token 也必须拒绝被禁用账号（防止绕过正常登录入口）。
+	if err := s.accountGuard.Check(ctx, req.UserID); err != nil {
+		return nil, mapAccountGuardErr(err)
+	}
 	user, err := s.userClient.GetUserInfo(ctx, req.UserID)
 	if err != nil {
 		return nil, err
@@ -157,6 +171,12 @@ func (s *authServer) parseToken(ctx context.Context, tokensString string) (claim
 	isAdmin := authverify.IsManagerUserID(claims.UserID, s.config.Share.IMAdminUserID)
 	if isAdmin {
 		return claims, nil
+	}
+	// 每次旧 Token 鉴权都经过统一账号状态守卫：被禁用账号即使仍持未过期 Token 也立即拒绝。
+	if s.accountGuard != nil {
+		if err := s.accountGuard.Check(ctx, claims.UserID); err != nil {
+			return nil, mapAccountGuardErr(err)
+		}
 	}
 	m, err := s.authDatabase.GetTokensWithoutError(ctx, claims.UserID, claims.PlatformID)
 	if err != nil {
@@ -262,4 +282,15 @@ func (s *authServer) KickTokens(ctx context.Context, req *pbauth.KickTokensReq) 
 		return nil, err
 	}
 	return &pbauth.KickTokensResp{}, nil
+}
+
+func mapAccountGuardErr(err error) error {
+	if _, ok := account.IsDisabled(err); ok {
+		return servererrs.ErrAccountDisabled.WrapMsg("account has been disabled")
+	}
+	if errors.Is(err, account.ErrGuardUnavailable) {
+		// fail closed：状态无法确认时拒绝，不放行可疑 Token。
+		return servererrs.ErrInternalServer.WrapMsg("account status guard unavailable")
+	}
+	return err
 }

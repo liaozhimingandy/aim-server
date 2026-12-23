@@ -103,6 +103,11 @@ type DeviceNotifier interface {
 	NotifyDeviceEvent(ctx context.Context, recvUserID string, event model.DeviceEvent) error
 }
 
+// AccountGuard 是账号禁用状态的统一守卫（由 pkg/auth/account.Guard 实现）。
+type AccountGuard interface {
+	Check(ctx context.Context, userID string) error
+}
+
 // Config 是认证服务的可调参数。
 type Config struct {
 	LoginQRTicketPrefix string
@@ -118,14 +123,15 @@ type Config struct {
 
 // Service 是统一认证服务。
 type Service struct {
-	store      Store
-	revocation RevocationStore
-	registry   TokenRegistry
-	kicker     Kicker
-	notifier   DeviceNotifier
-	logto      LogtoVerifier
-	tokens     *aimtoken.Signer
-	cfg        Config
+	store        Store
+	revocation   RevocationStore
+	registry     TokenRegistry
+	kicker       Kicker
+	notifier     DeviceNotifier
+	accountGuard AccountGuard
+	logto        LogtoVerifier
+	tokens       *aimtoken.Signer
+	cfg          Config
 
 	pollMu    sync.Mutex
 	pollCount map[string]*pollBucket
@@ -162,6 +168,17 @@ func New(store Store, revocation RevocationStore, registry TokenRegistry, kicker
 
 // SetClock 仅用于测试注入。
 func (s *Service) SetClock(f func() time.Time) { s.now = f }
+
+// SetAccountGuard 注入统一的账号禁用状态守卫。
+// 装配后所有登录、Refresh、扫码与 Access Token 鉴权都必须经过它。
+func (s *Service) SetAccountGuard(g AccountGuard) { s.accountGuard = g }
+
+func (s *Service) checkAccount(ctx context.Context, userID string) error {
+	if s.accountGuard == nil {
+		return nil
+	}
+	return s.accountGuard.Check(ctx, userID)
+}
 
 // --------------------------------------------------------------- 参数对象 ---
 

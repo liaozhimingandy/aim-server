@@ -54,6 +54,9 @@ const (
 	// Account error codes.
 	UserIDNotFoundError    = 1101 // UserID does not exist or is not registered
 	RegisteredAlreadyError = 1102 // user is already registered
+	AccountDisabledError   = 1103 // 用户账号已被管理员禁用
+	AccountDeletedError    = 1104 // 用户账号已删除
+	AccountProtectedError  = 1105 // 目标账号受保护，禁止禁用/恢复
 
 	// Group error codes.
 	GroupIDNotFoundError  = 1201 // GroupID does not exist

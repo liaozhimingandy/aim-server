@@ -104,6 +104,9 @@ func (s *Service) CreateQR(ctx context.Context, in DeviceInput, ip, ua string) (
 
 // ScanQR 移动端扫码：WAITING → SCANNED，只返回目标设备信息，不自动登录。
 func (s *Service) ScanQR(ctx context.Context, userID, rawTicket string) (*QRScanInfo, error) {
+	if err := s.checkAccount(ctx, userID); err != nil {
+		return nil, err
+	}
 	ticket := extractTicket(rawTicket)
 	if ticket == "" {
 		return nil, ErrQRNotFound
@@ -143,6 +146,9 @@ func (s *Service) ScanQR(ctx context.Context, userID, rawTicket string) (*QRScan
 
 // ConfirmQR 移动端确认/拒绝。状态必须是 SCANNED，且扫码人与确认人必须是同一用户（SQL 里同时校验）。
 func (s *Service) ConfirmQR(ctx context.Context, userID, qrLoginID string, approve bool) (string, error) {
+	if err := s.checkAccount(ctx, userID); err != nil {
+		return "", err
+	}
 	if qrLoginID == "" {
 		return "", ErrQRNotFound
 	}
@@ -215,6 +221,9 @@ func (s *Service) PollQR(ctx context.Context, qrLoginID, pollSecret string) (*QR
 
 // claimQR 把 CONFIRMED 推进到 COMPLETED 并下发令牌。
 func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResult, error) {
+	if err := s.checkAccount(ctx, rec.UserID); err != nil {
+		return nil, err
+	}
 	// 先建/复用 web|desktop 设备，再抢占 Redis 状态，最后落库（顺序保证失败时不会重复发令牌）。
 	// 注意：被用户剔除过的 Web 设备下一次扫码仍需复用同一条记录并恢复 active，
 	// 所以这里统一走 UpsertDevice，而不是 TakeDevice 命中后跳过更新。
@@ -263,6 +272,9 @@ func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResul
 
 // issueSessionFixed 用调用方指定的 sessionID 建立会话并签发令牌（扫码领取时使用）。
 func (s *Service) issueSessionFixed(ctx context.Context, userID string, device *model.Device, sessionID string) (*TokenPair, error) {
+	if err := s.checkAccount(ctx, userID); err != nil {
+		return nil, err
+	}
 	refreshExpire := s.now().Add(s.tokens.RefreshTTL())
 	if err := s.store.CreateSession(ctx, &model.AuthSession{
 		ID:        sessionID,

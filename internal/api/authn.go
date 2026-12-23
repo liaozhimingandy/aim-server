@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"aim/aim-server/pkg/auth/account"
 	"aim/aim-server/pkg/auth/aimtoken"
 	"aim/aim-server/pkg/auth/logto"
 	"aim/aim-server/pkg/auth/service"
@@ -33,6 +34,14 @@ import (
 type AuthnApi struct {
 	svc    *service.Service
 	tokens *aimtoken.Signer
+
+	// 以下依赖用于装配同一进程内的管理员账号管控 Service，共享同一 PG/Redis/Guard。
+	pgdb        *pg.DB
+	rdb         redis.UniversalClient
+	guard       *account.Guard
+	revocations *redisRevocations
+	gwClient    discovery.SvcDiscoveryRegistry
+	gwRegister  string
 }
 
 // redisRevocations 用 Redis 记录被撤销的会话：Access Token 未过期但会话已撤销时必须立刻失效。
@@ -118,9 +127,12 @@ func NewAuthnApi(ctx context.Context, cfg *Config, client discovery.SvcDiscovery
 	expireDays := int64((accessTTL + 23*time.Hour) / (24 * time.Hour))
 	var registry cache.TokenModel = redisCache.NewTokenCacheModel(rdb, expireDays)
 
+	guard := account.NewGuard(pg.NewAccountStore(pgdb), rdb)
+	revocations := &redisRevocations{rdb: rdb}
+
 	svc := service.New(
 		pg.NewAuthStore(pgdb),
-		&redisRevocations{rdb: rdb},
+		revocations,
 		registry,
 		&gwKicker{client: client, registerName: cfg.Share.RpcRegisterName.MessageGateway},
 		logtoClient,
@@ -134,8 +146,14 @@ func NewAuthnApi(ctx context.Context, cfg *Config, client discovery.SvcDiscovery
 			AutoProvision:       authCfg.AutoProvision,
 		},
 	)
+	// 统一账号禁用守卫：登录 / Refresh / 扫码 / Access Token 鉴权全部经过它。
+	svc.SetAccountGuard(guard)
 	attachDeviceNotifier(ctx, svc, cfg, client)
-	return &AuthnApi{svc: svc, tokens: signer}, nil
+	return &AuthnApi{
+		svc: svc, tokens: signer, pgdb: pgdb, rdb: rdb, guard: guard,
+		revocations: revocations, gwClient: client,
+		gwRegister: cfg.Share.RpcRegisterName.MessageGateway,
+	}, nil
 }
 
 // ------------------------------------------------------------- 请求 / 响应 ---
@@ -320,9 +338,15 @@ func claimsOf(c *gin.Context) *aimtoken.Claims {
 // mapAuthnErr 把业务错误映射为 API 错误码。
 // 200 + errCode 是 AIM 现有 API 的统一约定，因此这里只决定 errCode/errMsg，不单独改 HTTP 状态。
 func mapAuthnErr(err error) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
+	}
+	if _, ok := account.IsDisabled(err); ok {
+		return servererrs.ErrAccountDisabled.WrapMsg("account has been disabled")
+	}
+	switch {
+	case errors.Is(err, account.ErrGuardUnavailable):
+		return servererrs.ErrInternalServer.WrapMsg("account status guard unavailable")
 	case errors.Is(err, service.ErrUnauthorized),
 		errors.Is(err, service.ErrSessionRevoked),
 		errors.Is(err, service.ErrInvalidRefresh),

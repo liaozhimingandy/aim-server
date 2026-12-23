@@ -16,9 +16,11 @@ package tools
 
 import (
 	"context"
+	"time"
 
 	"aim/aim-server/pkg/common/config"
 	kdisc "aim/aim-server/pkg/common/discoveryregister"
+	"aim/aim-server/pkg/common/storage/database/pg"
 	pbconversation "github.com/aim-im/aim-protocol/conversation"
 	"github.com/aim-im/aim-protocol/msg"
 	"github.com/aim-im/aim-protocol/third"
@@ -34,9 +36,10 @@ import (
 )
 
 type CronTaskConfig struct {
-	CronTask  config.CronTask
-	Share     config.Share
-	Discovery config.Discovery
+	CronTask       config.CronTask
+	Share          config.Share
+	Discovery      config.Discovery
+	PostgresConfig config.Postgres
 }
 
 func Start(ctx context.Context, config *CronTaskConfig) error {
@@ -66,6 +69,10 @@ func Start(ctx context.Context, config *CronTaskConfig) error {
 		return err
 	}
 
+	pgdb, err := pg.OpenShared(ctx, config.PostgresConfig)
+	if err != nil {
+		return errs.WrapMsg(err, "failed to open postgres for cron task")
+	}
 	srv := &cronServer{
 		ctx:                ctx,
 		config:             config,
@@ -73,6 +80,7 @@ func Start(ctx context.Context, config *CronTaskConfig) error {
 		msgClient:          msg.NewMsgClient(msgConn),
 		conversationClient: pbconversation.NewConversationClient(conversationConn),
 		thirdClient:        third.NewThirdClient(thirdConn),
+		accountStore:       pg.NewAccountStore(pgdb),
 	}
 
 	if err := srv.registerClearS3(); err != nil {
@@ -82,6 +90,9 @@ func Start(ctx context.Context, config *CronTaskConfig) error {
 		return err
 	}
 	if err := srv.registerClearUserMsg(); err != nil {
+		return err
+	}
+	if err := srv.registerExpireUserBans(); err != nil {
 		return err
 	}
 	log.ZDebug(ctx, "start cron task", "CronExecuteTime", config.CronTask.CronExecuteTime)
@@ -97,6 +108,33 @@ type cronServer struct {
 	msgClient          msg.MsgClient
 	conversationClient pbconversation.ConversationClient
 	thirdClient        third.ThirdClient
+	accountStore       *pg.AccountStore
+}
+
+// registerExpireUserBans 每分钟收敛已到期的临时封禁，写 auto_expire 审计记录。
+// 使用 DB FOR UPDATE SKIP LOCKED，多 cron 实例并行安全；到期后即使 cron 尚未执行，
+// 统一 Guard 也会把已过 disabled_until 的临时封禁按 normal 处理，但持久化状态由此任务收敛。
+func (c *cronServer) registerExpireUserBans() error {
+	_, err := c.cron.AddFunc("* * * * *", c.expireUserBans)
+	return errs.WrapMsg(err, "failed to register expire user bans cron task")
+}
+
+func (c *cronServer) expireUserBans() {
+	for i := 0; i < 5; i++ {
+		ctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
+		restored, err := c.accountStore.ExpireUserBans(ctx, 200, time.Now())
+		cancel()
+		if err != nil {
+			log.ZError(c.ctx, "expire user bans failed", err)
+			return
+		}
+		if len(restored) > 0 {
+			log.ZInfo(c.ctx, "temporary user bans expired", "count", len(restored), "userIDs", restored)
+		}
+		if len(restored) < 200 {
+			return
+		}
+	}
 }
 
 func (c *cronServer) registerClearS3() error {

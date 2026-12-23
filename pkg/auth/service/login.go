@@ -37,6 +37,10 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 	if err != nil {
 		return nil, err
 	}
+	// 账号状态检查必须在签发 Token、创建设备/会话之前完成。
+	if err := s.checkAccount(ctx, userID); err != nil {
+		return nil, err
+	}
 
 	device, err := s.store.UpsertDevice(ctx, newID(), &model.Device{
 		UserID:     userID,
@@ -68,6 +72,9 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 
 // issueSession 创建会话并签发 AIM 双令牌。
 func (s *Service) issueSession(ctx context.Context, userID string, device *model.Device, deviceType string) (*TokenPair, error) {
+	if err := s.checkAccount(ctx, userID); err != nil {
+		return nil, err
+	}
 	now := s.now()
 	sessionID := newID()
 	refreshExpire := now.Add(s.tokens.RefreshTTL())
@@ -175,6 +182,11 @@ func (s *Service) Refresh(ctx context.Context, refreshToken, deviceID string) (*
 	if device.Status != model.DeviceStatusActive {
 		return nil, ErrDeviceRevoked
 	}
+	// Refresh 必须重新检查账号状态：被禁用后即使 Refresh Token 未被撤销，也不能换出新 Access Token。
+	if err := s.checkAccount(ctx, rec.UserID); err != nil {
+		_ = s.revokeSessions(ctx, []string{rec.SessionID}, "account_disabled", nil)
+		return nil, err
+	}
 
 	platformID := s.platformIDForDevice(device)
 	access, accessExp, err := s.tokens.IssueAccess(rec.UserID, platformID, rec.DeviceID, rec.SessionID)
@@ -245,6 +257,10 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (*aimtoken.Claim
 		if revoked {
 			return nil, ErrSessionRevoked
 		}
+	}
+	// 账号被禁用后，即使客户端仍持有未过期的 Access Token，也必须立即拒绝。
+	if err := s.checkAccount(ctx, claims.UserID); err != nil {
+		return nil, err
 	}
 	return claims, nil
 }
