@@ -126,6 +126,9 @@ func msgprocessorOptionsForCallRecord() map[string]bool {
 		msgprocessor.WithUnreadCount(true),
 		msgprocessor.WithOfflinePush(true),
 		msgprocessor.WithSenderSync(),
+		// 通话记录由服务端代发，发起者没有本地“发送成功”回调，
+		// 需要显式让发起端也更新会话 latestMsg/未读，否则会话列表不刷新。
+		msgprocessor.WithSenderConversationUpdate(),
 	)
 	return opts
 }

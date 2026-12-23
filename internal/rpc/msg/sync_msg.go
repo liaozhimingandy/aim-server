@@ -16,6 +16,7 @@ package msg
 
 import (
 	"context"
+	"strings"
 
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/msg"
@@ -23,6 +24,7 @@ import (
 	"aim/aim-server/pkg/authverify"
 	"aim/aim-server/pkg/msgprocessor"
 	"aim/aim-server/pkg/util/conversationutil"
+	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/utils/datautil"
 	"github.com/aim-im/aim-tools/utils/timeutil"
@@ -30,6 +32,45 @@ import (
 
 // maxNotificationPullCount 限制单次通知会话拉取展开的最大 Seq 数量。
 const maxNotificationPullCount int64 = 1000
+
+// repairMissingGroupConversation 修复群成员缺失会话行导致 PullMessageBySeqs 整段失败的问题：
+// 历史数据或人工调整群成员后可能只剩 im_message 而没有对应 sg_<groupID> 的 im_conversation，
+// 客户端收到推送后回拉消息时 GetConversation 返回 not found，消息便无法同步到本地。
+// 仅对确实是该群成员的请求者补建自己的会话行，并把 max_seq 对齐到群当前最大 Seq。
+func (m *msgServer) repairMissingGroupConversation(ctx context.Context, userID, conversationID string) bool {
+	if !strings.HasPrefix(conversationID, "sg_") {
+		return false
+	}
+	groupID := strings.TrimPrefix(conversationID, "sg_")
+	if groupID == "" {
+		return false
+	}
+	memberIDs, err := m.GroupLocalCache.GetGroupMemberIDs(ctx, groupID)
+	if err != nil {
+		log.ZWarn(ctx, "repair group conversation: load members failed", err,
+			"conversationID", conversationID, "userID", userID)
+		return false
+	}
+	if !datautil.Contain(userID, memberIDs...) {
+		return false
+	}
+	if err := m.conversationClient.CreateGroupChatConversations(ctx, groupID, []string{userID}); err != nil {
+		log.ZWarn(ctx, "repair group conversation: create conversation failed", err,
+			"conversationID", conversationID, "userID", userID)
+		return false
+	}
+	if maxSeq, err := m.MsgDatabase.GetMaxSeq(ctx, conversationID); err == nil && maxSeq > 0 {
+		if err := m.conversationClient.SetConversationMaxSeq(ctx, conversationID, []string{userID}, maxSeq); err != nil {
+			log.ZWarn(ctx, "repair group conversation: set max seq failed", err,
+				"conversationID", conversationID, "userID", userID, "maxSeq", maxSeq)
+		}
+	} else if err != nil {
+		log.ZWarn(ctx, "repair group conversation: load max seq failed", err,
+			"conversationID", conversationID, "userID", userID)
+	}
+	log.ZInfo(ctx, "repair group conversation success", "conversationID", conversationID, "userID", userID)
+	return true
+}
 
 func (m *msgServer) PullMessageBySeqs(ctx context.Context, req *sdkws.PullMessageBySeqsReq) (*sdkws.PullMessageBySeqsResp, error) {
 	resp := &sdkws.PullMessageBySeqsResp{}
@@ -39,8 +80,13 @@ func (m *msgServer) PullMessageBySeqs(ctx context.Context, req *sdkws.PullMessag
 		if !msgprocessor.IsNotification(seq.ConversationID) {
 			conversation, err := m.ConversationLocalCache.GetConversation(ctx, req.UserID, seq.ConversationID)
 			if err != nil {
-				log.ZError(ctx, "GetConversation error", err, "conversationID", seq.ConversationID)
-				continue
+				if errs.ErrRecordNotFound.Is(err) && m.repairMissingGroupConversation(ctx, req.UserID, seq.ConversationID) {
+					conversation, err = m.conversationClient.GetConversation(ctx, seq.ConversationID, req.UserID)
+				}
+				if err != nil {
+					log.ZError(ctx, "GetConversation error", err, "conversationID", seq.ConversationID)
+					continue
+				}
 			}
 			minSeq, maxSeq, msgs, err := m.MsgDatabase.GetMsgBySeqsRange(ctx, req.UserID, seq.ConversationID,
 				seq.Begin, seq.End, seq.Num, conversation.MaxSeq)

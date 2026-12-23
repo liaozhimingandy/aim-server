@@ -65,6 +65,7 @@ func (w *rtcCallRecordWriter) WriteCallRecord(ctx context.Context, m *rtc.CallRe
 		Content:     m.Content,
 		CreateTime:  m.SendTime,
 		SendTime:    m.SendTime,
+		Status:      constant.MsgStatusSendSuccess,
 		Options:     opts,
 	}
 	if m.GroupID != "" {
