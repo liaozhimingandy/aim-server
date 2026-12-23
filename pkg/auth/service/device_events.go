@@ -6,6 +6,7 @@ import (
 
 	"aim/aim-server/pkg/common/storage/model"
 	"github.com/aim-im/aim-tools/log"
+	"github.com/aim-im/aim-tools/mcontext"
 )
 
 // SetDeviceNotifier 注入设备登录/退出事件推送器。
@@ -30,7 +31,7 @@ func (s *Service) notifyDeviceEvent(userID, action string, d *model.Device) {
 		Timestamp:  now.UnixMilli(),
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(mcontext.NewCtx("device_event_"+ev.EventID), 5*time.Second)
 		defer cancel()
 		if err := s.notifier.NotifyDeviceEvent(ctx, userID, ev); err != nil {
 			log.ZWarn(ctx, "push device event failed", err,
