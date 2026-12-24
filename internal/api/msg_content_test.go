@@ -4,9 +4,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
-	"github.com/aim-im/aim-protocol/constant"
 	"aim/aim-server/pkg/apistruct"
+	"github.com/aim-im/aim-protocol/constant"
+	"github.com/gin-gonic/gin"
 )
 
 func testContext() *gin.Context {

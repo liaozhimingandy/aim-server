@@ -20,6 +20,8 @@ services:
       POSTGRES_USERNAME: ${POSTGRES_USERNAME:-aim}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
       POSTGRES_SSL_MODE: ${POSTGRES_SSL_MODE:-disable}
+      # 数据库服务端 CA 证书（容器内路径）。配置后才可能做到 verify-full。
+      POSTGRES_SSL_ROOT_CERT: ${POSTGRES_SSL_ROOT_CERT:-}
       POSTGRES_MAX_OPEN_CONNS: ${POSTGRES_MAX_OPEN_CONNS:-10}
       POSTGRES_MAX_IDLE_CONNS: ${POSTGRES_MAX_IDLE_CONNS:-2}
       POSTGRES_CONN_MAX_LIFE_TIME: ${POSTGRES_CONN_MAX_LIFE_TIME:-30}
@@ -66,6 +68,11 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:?请在 .env 中设置 S3_SECRET_KEY}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
       S3_PUBLIC_READ: ${S3_PUBLIC_READ:-false}
+
+      # 媒体对象外部访问前缀（写进消息体的稳定地址）。
+      # 必须配置为对外 API 域名，否则会退化为"按请求 Host 推导"，
+      # 从而把内网 IP / 明文 http 写进消息（历史问题）。
+      AIM_OBJECT_URL_PREFIX: ${AIM_OBJECT_URL_PREFIX:-}
 
       # RTC / LiveKit（由 entrypoint 渲染到 aim-rtc.yml）
       RTC_ENABLE: ${RTC_ENABLE:-true}

@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"math/rand"
 	"strconv"
+	"strings"
 	"time"
 
 	"aim/aim-server/pkg/rpcli"
 
-	"github.com/IBM/sarama"
 	"aim/aim-server/internal/push/offlinepush"
 	"aim/aim-server/internal/push/offlinepush/options"
 	"aim/aim-server/pkg/common/prommetrics"
@@ -19,6 +19,7 @@ import (
 	"aim/aim-server/pkg/msgprocessor"
 	"aim/aim-server/pkg/rpccache"
 	"aim/aim-server/pkg/util/conversationutil"
+	"github.com/IBM/sarama"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/msggateway"
 	pbpush "github.com/aim-im/aim-protocol/push"
@@ -363,6 +364,29 @@ func (c *ConsumerHandler) offlinePushMsg(ctx context.Context, msg *sdkws.MsgData
 		log.ZError(ctx, "getOfflinePushInfos failed", err, "msg", msg)
 		return err
 	}
+	if len(offlinePushUserIDs) == 0 {
+		return nil
+	}
+	if msg.ContentType == constant.AtText {
+		mentioned, others, text := partitionAtMentionRecipients(msg, offlinePushUserIDs)
+		if len(mentioned) > 0 {
+			body := text
+			if body == "" {
+				body = content
+			}
+			if err := c.offlinePusher.Push(ctx, mentioned, atMePushTitle, body, opts); err != nil {
+				prommetrics.MsgOfflinePushFailedCounter.Inc()
+				return err
+			}
+		}
+		if len(others) > 0 {
+			if err := c.offlinePusher.Push(ctx, others, title, content, opts); err != nil {
+				prommetrics.MsgOfflinePushFailedCounter.Inc()
+				return err
+			}
+		}
+		return nil
+	}
 	err = c.offlinePusher.Push(ctx, offlinePushUserIDs, title, content, opts)
 	if err != nil {
 		prommetrics.MsgOfflinePushFailedCounter.Inc()
@@ -413,6 +437,10 @@ func (c *ConsumerHandler) getOfflinePushInfos(msg *sdkws.MsgData) (title, conten
 		case constant.AtText:
 			ac := AtTextElem{}
 			_ = jsonutil.JsonStringToStruct(string(msg.Content), &ac)
+			title = constant.ContentType2PushContent[constant.AtText]
+			if content == "" && strings.TrimSpace(ac.Text) != "" {
+				content = ac.Text
+			}
 		case constant.SignalingNotification:
 			title = constant.ContentType2PushContent[constant.SignalMsg]
 		default:

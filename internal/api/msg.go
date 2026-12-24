@@ -21,8 +21,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 	"aim/aim-server/pkg/apistruct"
 	"aim/aim-server/pkg/authverify"
 	"aim/aim-server/pkg/common/config"
@@ -40,6 +38,8 @@ import (
 	"github.com/aim-im/aim-tools/utils/idutil"
 	"github.com/aim-im/aim-tools/utils/jsonutil"
 	"github.com/aim-im/aim-tools/utils/timeutil"
+	"github.com/gin-gonic/gin"
+	"github.com/go-playground/validator/v10"
 )
 
 type MessageApi struct {

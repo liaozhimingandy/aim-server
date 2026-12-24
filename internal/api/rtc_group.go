@@ -7,12 +7,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/aim-im/aim-protocol/constant"
-	"github.com/aim-im/aim-protocol/msg"
-	"github.com/aim-im/aim-protocol/sdkws"
 	"aim/aim-server/internal/rtc"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/servererrs"
+	"github.com/aim-im/aim-protocol/constant"
+	"github.com/aim-im/aim-protocol/msg"
+	"github.com/aim-im/aim-protocol/sdkws"
 	"github.com/aim-im/aim-tools/apiresp"
 	"github.com/aim-im/aim-tools/mcontext"
 	"github.com/aim-im/aim-tools/utils/idutil"
@@ -85,10 +85,10 @@ func (w *rtcCallRecordWriter) WriteCallRecord(ctx context.Context, m *rtc.CallRe
 // ---- 群通话 API 请求/响应 ----
 
 type startGroupCallReq struct {
-	GroupID        string   `json:"groupID" binding:"required"`
-	CallType       int16    `json:"callType" binding:"required"`
-	DeviceID       string   `json:"deviceID" binding:"required"`
-	InviteUserIDs  []string `json:"inviteUserIDs"`
+	GroupID       string   `json:"groupID" binding:"required"`
+	CallType      int16    `json:"callType" binding:"required"`
+	DeviceID      string   `json:"deviceID" binding:"required"`
+	InviteUserIDs []string `json:"inviteUserIDs"`
 }
 
 type groupCallActionReq struct {

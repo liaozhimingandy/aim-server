@@ -32,6 +32,7 @@ require (
 	github.com/spf13/viper v1.18.2
 	github.com/stretchr/testify v1.10.0
 	go.uber.org/automaxprocs v1.5.3
+	golang.org/x/image v0.15.0
 	golang.org/x/sync v0.13.0
 	google.golang.org/api v0.170.0
 	google.golang.org/grpc v1.71.0
@@ -170,7 +171,6 @@ require (
 	golang.org/x/arch v0.7.0 // indirect
 	golang.org/x/crypto v0.37.0 // indirect
 	golang.org/x/exp v0.0.0-20230905200255-921286631fa9 // indirect
-	golang.org/x/image v0.15.0 // indirect
 	golang.org/x/net v0.34.0 // indirect
 	golang.org/x/oauth2 v0.25.0 // indirect
 	golang.org/x/sys v0.32.0 // indirect

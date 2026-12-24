@@ -18,17 +18,17 @@ import (
 	"context"
 	"time"
 
-	"github.com/aim-im/aim-protocol/constant"
-	pbconversation "github.com/aim-im/aim-protocol/conversation"
-	pbmsg "github.com/aim-im/aim-protocol/msg"
-	"github.com/aim-im/aim-protocol/sdkws"
-	"github.com/aim-im/aim-protocol/wrapperspb"
 	"aim/aim-server/pkg/common/msgcontent"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/msgprocessor"
 	"aim/aim-server/pkg/util/conversationutil"
+	"github.com/aim-im/aim-protocol/constant"
+	pbconversation "github.com/aim-im/aim-protocol/conversation"
+	pbmsg "github.com/aim-im/aim-protocol/msg"
+	"github.com/aim-im/aim-protocol/sdkws"
+	"github.com/aim-im/aim-protocol/wrapperspb"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/mcontext"
@@ -221,6 +221,7 @@ func (m *msgServer) setConversationAtInfo(nctx context.Context, msg *sdkws.MsgDa
 	atUserID = datautil.SliceIntersectFuncs(msg.AtUserIDList, memberUserIDList, func(a string) string { return a }, func(b string) string {
 		return b
 	})
+	atUserID = datautil.DeleteElems(atUserID, msg.SendID)
 	conversation.GroupAtType = &wrapperspb.Int32Value{Value: constant.AtMe}
 
 	if err := m.conversationClient.SetConversations(ctx, atUserID, conversation); err != nil {

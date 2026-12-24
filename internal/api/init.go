@@ -36,6 +36,9 @@ type Config struct {
 	Postgres  config.Postgres
 	Redis     config.Redis
 	RTC       config.RTC
+	// ObjectStorage is the shared RustFS/S3 deployment. Sticker artwork moved out of the binary
+	// into this store, so the API needs it to sign client-visible file-domain URLs.
+	ObjectStorage config.ObjectStorage
 }
 
 func Start(ctx context.Context, index int, cfg *Config) error {

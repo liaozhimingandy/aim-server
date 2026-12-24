@@ -100,6 +100,27 @@ func TestValidateLocation(t *testing.T) {
 	}
 }
 
+func TestValidateLocationMetadata(t *testing.T) {
+	full := `{"latitude":22.5431,"longitude":114.0579,"description":"科技园","name":"科技园",
+		"address":"深圳市南山区科技南路","coordinateSystem":"WGS84","horizontalAccuracy":15,"locationType":"static"}`
+	if err := v(constant.Location, full); err != nil {
+		t.Fatalf("full location should pass: %v", err)
+	}
+	// 旧客户端内容（无任何新字段）必须继续通过。
+	if err := v(constant.Location, `{"latitude":22.5431,"longitude":114.0579}`); err != nil {
+		t.Fatalf("legacy location should still pass: %v", err)
+	}
+	for _, bad := range []string{
+		`{"latitude":22.5,"longitude":114.0,"coordinateSystem":"MARS"}`,
+		`{"latitude":22.5,"longitude":114.0,"horizontalAccuracy":-1}`,
+		`{"latitude":22.5,"longitude":114.0,"locationType":"moving"}`,
+	} {
+		if err := v(constant.Location, bad); err == nil {
+			t.Fatalf("invalid location metadata should fail: %s", bad)
+		}
+	}
+}
+
 func TestValidateCardCustomAndOpaque(t *testing.T) {
 	if err := v(constant.Card, `{"userID":"u_local_b","nickname":"Local B"}`); err != nil {
 		t.Fatalf("card should pass: %v", err)

@@ -106,6 +106,16 @@ services:
       RUSTFS_ACCESS_KEY: "root"
       RUSTFS_SECRET_KEY: "aim12345"
       RUSTFS_REGION: "us-east-1"
+      # 对象存储只做「项目级」存储：全项目统一一个桶 aim，只走 path-style。
+      #
+      # 严禁设置 RUSTFS_SERVER_DOMAINS。该变量会开启 virtual-hosted-style，
+      # 让请求 Host 里的子域变成桶名来源（file.aim.alsoapp.com 之类就会变成桶），
+      # 这是把内部存储和入口域名绑死，违反架构约束。
+      #
+      # 域名只到 Nginx 为止：客户端拿的是 Nginx 文件域下发的预签名 URL，
+      # Nginx 只是转发（保留 Host 仅用于 SigV4 校验），桶名永远由 AIM 服务端
+      # 的 S3_BUCKET=aim 决定，与域名无关。
+      # RUSTFS_SERVER_DOMAINS: ""
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
       interval: 10s

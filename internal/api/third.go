@@ -23,11 +23,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/aim-im/aim-protocol/third"
 	"github.com/aim-im/aim-tools/a2r"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/mcontext"
+	"github.com/gin-gonic/gin"
 )
 
 type ThirdApi struct {
@@ -55,24 +55,60 @@ func setURLPrefixOption[A, B, C any](_ func(client C, ctx context.Context, req *
 	}
 }
 
+// objectURLPrefix 是写进消息体的媒体对象外部访问前缀（例如
+// https://api.aim.alsoapp.com/object/）。
+//
+// 为什么不能直接用 c.Request.Host：客户端可以用任意入口访问（内网 IP、局域网
+// 地址、公网域名），把请求 Host 持久化进消息会让同一条消息跟入口绑定，
+// 换网络后立刻失效（历史上已写入过 http://192.168.0.105:10002/object/...）。
+// 因此优先使用部署侧配置的稳定前缀，仅在未配置时才按请求头推导。
+var objectURLPrefix string
+
+// SetObjectURLPrefix 由路由初始化时注入稳定的媒体访问前缀。
+// 传入空字符串表示回到"按请求头推导"的兼容模式。
+func SetObjectURLPrefix(prefix string) {
+	p := strings.TrimSpace(prefix)
+	if p == "" {
+		objectURLPrefix = ""
+		return
+	}
+	if !strings.HasSuffix(p, "/") {
+		p += "/"
+	}
+	objectURLPrefix = p
+}
+
 func setURLPrefix(c *gin.Context, urlPrefix *string) error {
-	host := c.GetHeader("X-Request-Api")
-	if host != "" {
+	// 1) 部署配置的稳定前缀优先（推荐，AIM_OBJECT_URL_PREFIX）。
+	if objectURLPrefix != "" {
+		*urlPrefix = objectURLPrefix
+		return nil
+	}
+	// 2) 兼容：客户端显式声明自己的对外 API 地址。
+	if host := strings.TrimSpace(c.GetHeader("X-Request-Api")); host != "" {
 		if strings.HasSuffix(host, "/") {
 			*urlPrefix = host + "object/"
-			return nil
 		} else {
 			*urlPrefix = host + "/object/"
-			return nil
 		}
+		return nil
+	}
+	// 3) 最后兜底：按请求推导（识别反向代理头，避免把内部 Host 写进去）。
+	scheme := "http"
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	if p := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); p == "https" || p == "http" {
+		scheme = p
+	}
+	host := c.Request.Host
+	if fwd := strings.TrimSpace(c.GetHeader("X-Forwarded-Host")); fwd != "" {
+		host = fwd
 	}
 	u := url.URL{
-		Scheme: "http",
-		Host:   c.Request.Host,
+		Scheme: scheme,
+		Host:   host,
 		Path:   "/object/",
-	}
-	if c.Request.TLS != nil {
-		u.Scheme = "https"
 	}
 	*urlPrefix = u.String()
 	return nil

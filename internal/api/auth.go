@@ -15,9 +15,9 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"github.com/aim-im/aim-protocol/auth"
 	"github.com/aim-im/aim-tools/a2r"
+	"github.com/gin-gonic/gin"
 )
 
 type AuthApi struct {

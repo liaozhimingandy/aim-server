@@ -15,7 +15,6 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"aim/aim-server/pkg/common/config"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/msggateway"
@@ -25,6 +24,7 @@ import (
 	"github.com/aim-im/aim-tools/discovery"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
+	"github.com/gin-gonic/gin"
 )
 
 type UserApi struct {

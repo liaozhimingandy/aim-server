@@ -145,7 +145,19 @@ func Validate(contentType int32, content []byte) error {
 		if err != nil {
 			return fmt.Errorf("%s content must be a JSON object: %w", nameOf(contentType), err)
 		}
-		if contentType == constant.Custom || contentType == constant.Merger || contentType == constant.Quote {
+		if contentType == constant.Custom {
+			if err := ValidateCustom(content); err != nil {
+				return fmt.Errorf("custom content invalid: %w", err)
+			}
+			return nil
+		}
+		if contentType == constant.Merger || contentType == constant.Quote {
+			return nil
+		}
+		if contentType == constant.AtText {
+			if _, err := ParseAtText(content); err != nil {
+				return fmt.Errorf("at_text content invalid: %w", err)
+			}
 			return nil
 		}
 		if contentType == constant.Location {
@@ -157,6 +169,20 @@ func Validate(contentType int32, content []byte) error {
 			}
 			if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
 				return fmt.Errorf("location content out of range: latitude=%v longitude=%v", lat, lng)
+			}
+			// 坐标系必须显式且可识别；缺省视为 WGS84（Android/iOS 定位原始坐标系）。
+			if raw, ok := lookup(obj, "coordinateSystem").(string); ok && raw != "" {
+				switch strings.ToUpper(strings.TrimSpace(raw)) {
+				case "WGS84", "WGS-84", "GCJ02", "GCJ-02", "BD09", "BD-09":
+				default:
+					return fmt.Errorf("location coordinateSystem unsupported: %s", raw)
+				}
+			}
+			if acc, ok := number(lookup(obj, "horizontalAccuracy")); ok && acc < 0 {
+				return fmt.Errorf("location horizontalAccuracy must be non-negative: %v", acc)
+			}
+			if lt, ok := lookup(obj, "locationType").(string); ok && lt != "" && lt != "static" && lt != "live" {
+				return fmt.Errorf("location locationType unsupported: %s", lt)
 			}
 			return nil
 		}

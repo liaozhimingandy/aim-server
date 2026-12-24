@@ -15,9 +15,9 @@
 package msg
 
 import (
-	"context"
 	"aim/aim-server/pkg/common/msgcontent"
 	"aim/aim-server/pkg/common/servererrs"
+	"context"
 	"github.com/aim-im/aim-tools/utils/datautil"
 	"github.com/aim-im/aim-tools/utils/encrypt"
 	"github.com/aim-im/aim-tools/utils/timeutil"
@@ -137,10 +137,35 @@ func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgRe
 			return nil
 		}
 		if groupInfo.GroupType == constant.SuperGroup {
+			if data.MsgData.ContentType == constant.AtText {
+				memberIDs, err := m.GroupLocalCache.GetGroupMemberIDMap(ctx, data.MsgData.GroupID)
+				if err != nil {
+					return err
+				}
+				memberInfo, err := m.GroupLocalCache.GetGroupMember(ctx, data.MsgData.GroupID, data.MsgData.SendID)
+				if err != nil {
+					if errs.ErrRecordNotFound.Is(err) {
+						return servererrs.ErrNotInGroupYet.WrapMsg(err.Error())
+					}
+					return err
+				}
+				if err := verifyGroupAtTextMessage(data.MsgData, memberInfo.RoleLevel, memberIDs); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 
 		if datautil.Contain(data.MsgData.SendID, m.config.Share.IMAdminUserID...) {
+			if data.MsgData.ContentType == constant.AtText {
+				memberIDs, err := m.GroupLocalCache.GetGroupMemberIDMap(ctx, data.MsgData.GroupID)
+				if err != nil {
+					return err
+				}
+				if err := verifyGroupAtTextMessage(data.MsgData, 100, memberIDs); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 		// 同上：群通知（1500-1699）只能由服务端生成，客户端伪造会绕过成员/禁言校验。
@@ -164,6 +189,9 @@ func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgRe
 			if errs.ErrRecordNotFound.Is(err) {
 				return servererrs.ErrNotInGroupYet.WrapMsg(err.Error())
 			}
+			return err
+		}
+		if err := verifyGroupAtTextMessage(data.MsgData, groupMemberInfo.RoleLevel, memberIDs); err != nil {
 			return err
 		}
 		if groupMemberInfo.RoleLevel == constant.GroupOwner {

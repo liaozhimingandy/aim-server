@@ -18,6 +18,7 @@ var postgresEnvBindings = []struct {
 	{"username", "AIMENV_POSTGRES_USERNAME"},
 	{"password", "AIMENV_POSTGRES_PASSWORD"},
 	{"sslMode", "AIMENV_POSTGRES_SSL_MODE"},
+	{"sslRootCert", "AIMENV_POSTGRES_SSL_ROOT_CERT"},
 	{"maxOpenConns", "AIMENV_POSTGRES_MAX_OPEN_CONNS"},
 	{"maxIdleConns", "AIMENV_POSTGRES_MAX_IDLE_CONNS"},
 	{"connMaxLifeTime", "AIMENV_POSTGRES_CONN_MAX_LIFE_TIME"},

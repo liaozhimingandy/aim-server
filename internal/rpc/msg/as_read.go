@@ -20,8 +20,10 @@ import (
 
 	cbapi "aim/aim-server/pkg/callbackstruct"
 	"github.com/aim-im/aim-protocol/constant"
+	pbconversation "github.com/aim-im/aim-protocol/conversation"
 	"github.com/aim-im/aim-protocol/msg"
 	"github.com/aim-im/aim-protocol/sdkws"
+	"github.com/aim-im/aim-protocol/wrapperspb"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/utils/datautil"
@@ -176,6 +178,22 @@ func (m *msgServer) MarkConversationAsRead(ctx context.Context, req *msg.MarkCon
 				return nil, err
 			}
 			hasReadSeq = req.HasReadSeq
+		}
+		// 仅当阅读位置已覆盖会话最新消息时才清除群 @ 提醒，
+		// 避免部分已读把尚未读取的 @ 提醒误清掉。
+		if conversation.ConversationType == constant.ReadGroupChatType &&
+			conversation.MaxSeq > 0 && req.HasReadSeq >= conversation.MaxSeq &&
+			conversation.GroupAtType != 0 {
+			atInfo := &pbconversation.ConversationReq{
+				ConversationID:   conversation.ConversationID,
+				ConversationType: conversation.ConversationType,
+				GroupID:          conversation.GroupID,
+				GroupAtType:      &wrapperspb.Int32Value{Value: 0},
+			}
+			if err := m.conversationClient.SetConversations(ctx, []string{req.UserID}, atInfo); err != nil {
+				log.ZWarn(ctx, "clear groupAtType failed", err,
+					"conversationID", req.ConversationID, "userID", req.UserID)
+			}
 		}
 		m.sendMarkAsReadNotification(ctx, req.ConversationID, constant.SingleChatType, req.UserID,
 			req.UserID, seqs, hasReadSeq)

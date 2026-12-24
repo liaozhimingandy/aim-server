@@ -128,6 +128,9 @@ func New(ctx context.Context, cache s3.Cache, conf Config) (*Client, error) {
 	if conf.Bucket == "" {
 		return nil, errors.New("s3 bucket is empty")
 	}
+	if err := validateBucketName(conf.Bucket); err != nil {
+		return nil, err
+	}
 	if conf.AccessKeyID == "" || conf.SecretAccessKey == "" {
 		return nil, errors.New("s3 access key or secret key is empty")
 	}
@@ -152,6 +155,30 @@ func New(ctx context.Context, cache s3.Cache, conf Config) (*Client, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// validateBucketName 保证对象存储与"项目"绑定，而不是与"入口域名"绑定。
+//
+// 反例（必须在启动期直接失败，而不是运行期悄悄建出一堆域名桶）：
+//
+//	bucket = "file.aim.alsoapp.com"   域名被当成桶名
+//	bucket = "https://file.aim..."    URL 被当成桶名
+//	bucket = "aim/data"               路径被当成桶名
+//
+// 对象存储只在内部网络被访问，客户端拿到的永远是通过 Nginx 文件域下发的
+// 预签名 URL；域名怎么换都不应影响桶的命名。
+func validateBucketName(bucket string) error {
+	name := strings.TrimSpace(bucket)
+	if name == "" {
+		return errors.New("s3 bucket is empty")
+	}
+	if strings.Contains(name, "://") || strings.ContainsAny(name, "./:\\") {
+		return fmt.Errorf("s3 bucket %q 不合法：桶名必须是与项目绑定的稳定标识（例如 aim），不允许使用域名、URL 或路径", bucket)
+	}
+	if name != strings.ToLower(name) {
+		return fmt.Errorf("s3 bucket %q 不合法：桶名必须为小写（例如 aim）", bucket)
+	}
+	return nil
 }
 
 func (c *Client) ensureBucket(ctx context.Context) error {
@@ -536,6 +563,75 @@ func (c *Client) putObject(ctx context.Context, name string, data []byte) error 
 		ContentLength: aws.Int64(int64(len(data))),
 	})
 	return err
+}
+
+// PutObject uploads server-owned bytes with an explicit content type and cache-control policy.
+//
+// It is used by features whose payload is produced by the server itself (sticker artwork and
+// thumbnails migrated out of the binary), so the object is created with the right headers once
+// instead of being rewritten through a presigned PUT.
+func (c *Client) PutObject(ctx context.Context, name string, data []byte, contentType, cacheControl string) error {
+	if len(data) == 0 {
+		return errors.New("put object: empty payload")
+	}
+	in := &aws3.PutObjectInput{
+		Bucket:        aws.String(c.bucket),
+		Key:           aws.String(name),
+		Body:          bytes.NewReader(data),
+		ContentLength: aws.Int64(int64(len(data))),
+	}
+	if contentType != "" {
+		in.ContentType = aws.String(contentType)
+	}
+	if cacheControl != "" {
+		in.CacheControl = aws.String(cacheControl)
+	}
+	_, err := c.client.PutObject(ctx, in)
+	return err
+}
+
+// GetObject reads a small object into memory (bounded by maxBytes). It exists for server-side
+// inspection of server-owned assets (sticker validation/migration), not for proxying downloads.
+func (c *Client) GetObject(ctx context.Context, name string, maxBytes int64) ([]byte, error) {
+	limit := maxBytes
+	if limit <= 0 || limit > maxImageSize {
+		limit = maxImageSize
+	}
+	res, err := c.client.GetObject(ctx, &aws3.GetObjectInput{
+		Bucket: aws.String(c.bucket),
+		Key:    aws.String(name),
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit))
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// ListObjects returns every key under a prefix (paginated internally). It is used by the sticker
+// consistency/prune tooling, never by request paths.
+func (c *Client) ListObjects(ctx context.Context, prefix string) ([]string, error) {
+	var out []string
+	p := aws3.NewListObjectsV2Paginator(c.client, &aws3.ListObjectsV2Input{
+		Bucket: aws.String(c.bucket),
+		Prefix: aws.String(prefix),
+	})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return out, err
+		}
+		for _, obj := range page.Contents {
+			if obj.Key != nil {
+				out = append(out, *obj.Key)
+			}
+		}
+	}
+	return out, nil
 }
 
 // Check verifies connectivity and bucket access for health checks.

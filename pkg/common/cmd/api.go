@@ -40,6 +40,7 @@ func NewApiCmd() *ApiCmd {
 		PostgresConfigFileName:  &apiConfig.Postgres,
 		RedisConfigFileName:     &apiConfig.Redis,
 		AimRTCCfgFileName:       &apiConfig.RTC,
+		ObjectStorageConfigFileName: &apiConfig.ObjectStorage,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)

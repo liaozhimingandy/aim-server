@@ -2,12 +2,13 @@ package push
 
 import (
 	"context"
+	"strings"
 
-	"github.com/IBM/sarama"
 	"aim/aim-server/internal/push/offlinepush"
 	"aim/aim-server/internal/push/offlinepush/options"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/storage/kafka"
+	"github.com/IBM/sarama"
 	"github.com/aim-im/aim-protocol/constant"
 	pbpush "github.com/aim-im/aim-protocol/push"
 	"github.com/aim-im/aim-protocol/sdkws"
@@ -99,6 +100,10 @@ func (o *OfflinePushConsumerHandler) getOfflinePushInfos(msg *sdkws.MsgData) (ti
 		case constant.AtText:
 			ac := AtTextElem{}
 			_ = jsonutil.JsonStringToStruct(string(msg.Content), &ac)
+			title = constant.ContentType2PushContent[constant.AtText]
+			if content == "" && strings.TrimSpace(ac.Text) != "" {
+				content = ac.Text
+			}
 		case constant.SignalingNotification:
 			title = constant.ContentType2PushContent[constant.SignalMsg]
 		default:
@@ -115,6 +120,29 @@ func (o *OfflinePushConsumerHandler) offlinePushMsg(ctx context.Context, msg *sd
 	title, content, opts, err := o.getOfflinePushInfos(msg)
 	if err != nil {
 		return err
+	}
+	if len(offlinePushUserIDs) == 0 {
+		return nil
+	}
+	if msg.ContentType == constant.AtText {
+		mentioned, others, text := partitionAtMentionRecipients(msg, offlinePushUserIDs)
+		if len(mentioned) > 0 {
+			body := text
+			if body == "" {
+				body = content
+			}
+			if err := o.offlinePusher.Push(ctx, mentioned, atMePushTitle, body, opts); err != nil {
+				prommetrics.MsgOfflinePushFailedCounter.Inc()
+				return err
+			}
+		}
+		if len(others) > 0 {
+			if err := o.offlinePusher.Push(ctx, others, title, content, opts); err != nil {
+				prommetrics.MsgOfflinePushFailedCounter.Inc()
+				return err
+			}
+		}
+		return nil
 	}
 	err = o.offlinePusher.Push(ctx, offlinePushUserIDs, title, content, opts)
 	if err != nil {

@@ -8,14 +8,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/aim-im/aim-protocol/constant"
-	"github.com/aim-im/aim-protocol/msg"
-	"github.com/aim-im/aim-protocol/relation"
-	"github.com/aim-im/aim-protocol/sdkws"
 	"aim/aim-server/internal/rtc"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/msgprocessor"
+	"github.com/aim-im/aim-protocol/constant"
+	"github.com/aim-im/aim-protocol/msg"
+	"github.com/aim-im/aim-protocol/relation"
+	"github.com/aim-im/aim-protocol/sdkws"
 	"github.com/aim-im/aim-tools/apiresp"
 	"github.com/aim-im/aim-tools/mcontext"
 	"github.com/aim-im/aim-tools/utils/idutil"

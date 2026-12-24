@@ -215,3 +215,19 @@ docker compose up -d
 | 图片上传 403 / 签名错误 | `S3_PUBLIC_ENDPOINT` 与客户端实际访问地址不一致，或代理改了 Host |
 | 数据库连接失败 | `POSTGRES_HOST/PORT/SSL_MODE`，以及远程库是否允许该来源 IP |
 | Redis 连接失败 | `REDIS_ADDRESS` 是否误带 `redis://`，密码是否正确，DB 是否存在 |
+
+## 对象存储约束：桶与入口域名解绑
+
+一句话：**桶只跟项目，不跟域名。** 全项目固定一个桶 `aim`，只走 path-style；域名只到 Nginx 为止。
+
+- 服务端只用 `S3_BUCKET=aim` + `S3_FORCE_PATH_STYLE=true` 访问内部 endpoint，客户端永远拿不到内部地址。
+- `AIM_OBJECT_URL_PREFIX=https://api.aim.alsoapp.com/object/` 只决定"消息里写的对外访问前缀"，与桶名无关。
+- RustFS 侧**严禁**设置 `RUSTFS_SERVER_DOMAINS`：该变量开启 virtual-hosted-style，会把请求 Host 里的子域当成桶名来源（`file.aim.alsoapp.com` 就会变成一个桶）。
+- Nginx `file.*` 域只放行 `GET/HEAD/OPTIONS`，写操作一律 `405`，根路径 `404`：入口域名永远不可能建桶、改对象、删对象。
+- 服务端启动期校验桶名：含 `.` `/` `:` 或非小写直接启动失败，避免有人把域名/URL 写进 `S3_BUCKET`。
+
+巡检（只读，发现非 `aim` 桶会退出码 1）：
+
+```bash
+sh deploy/standalone/scripts/check_object_storage.sh
+```

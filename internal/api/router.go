@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -266,8 +267,45 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		qrGroup.GET("/list", qrAPI.GetInviteList)
 	}
 
+	// Sticker catalog, per-user sticker state and signed asset delivery.
+	{
+		stickerAPI := NewStickerApi(ctx, config)
+		stickerGroup := r.Group("/sticker")
+		stickerGroup.POST("/packs", stickerAPI.ListPacks)
+		stickerGroup.POST("/pack/detail", stickerAPI.PackDetail)
+		stickerGroup.POST("/updates", stickerAPI.Updates)
+		stickerGroup.POST("/user/packs", stickerAPI.UserPacks)
+		stickerGroup.POST("/user/add_pack", stickerAPI.AddPack)
+		stickerGroup.POST("/user/remove_pack", stickerAPI.RemovePack)
+		stickerGroup.POST("/user/reorder_packs", stickerAPI.ReorderPacks)
+		stickerGroup.POST("/favorites", stickerAPI.Favorites)
+		stickerGroup.POST("/favorite/add", stickerAPI.AddFavorite)
+		stickerGroup.POST("/favorite/remove", stickerAPI.RemoveFavorite)
+		stickerGroup.POST("/recent", stickerAPI.Recent)
+		stickerGroup.POST("/recent/report", stickerAPI.ReportRecent)
+		stickerGroup.POST("/asset_url", stickerAPI.AssetURL)
+		stickerGroup.POST("/custom/create", stickerAPI.CreateCustomAsset)
+		stickerGroup.GET("/file/*path", stickerAPI.File)
+	}
+
+	// 消息回应（Reaction）：独立实体存储，不进聊天记录、不占会话 seq、不计未读。
+	{
+		reactionAPI := NewReactionApi(ctx, config)
+		reactionGroup := r.Group("/msg/reaction")
+		reactionGroup.POST("/add", reactionAPI.AddReaction)
+		reactionGroup.POST("/remove", reactionAPI.RemoveReaction)
+		reactionGroup.POST("/list", reactionAPI.ListReactions)
+	}
+
 	// Third service
 	{
+		// 媒体对象外部访问前缀必须稳定，不能来自客户端请求 Host。
+		// 未配置时保持旧行为（按请求头推导），但日志会提示配置缺失。
+		if v := strings.TrimSpace(os.Getenv("AIM_OBJECT_URL_PREFIX")); v != "" {
+			SetObjectURLPrefix(v)
+		} else {
+			log.ZWarn(context.Background(), "AIM_OBJECT_URL_PREFIX 未配置，媒体 URL 将按请求 Host 推导，可能写入内网地址", nil)
+		}
 		t := NewThirdApi(third.NewThirdClient(thirdConn), config.API.Prometheus.GrafanaURL)
 		thirdGroup := r.Group("/third")
 		thirdGroup.GET("/prometheus", t.GetPrometheus)

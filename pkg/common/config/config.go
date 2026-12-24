@@ -77,6 +77,9 @@ type Postgres struct {
 	Username        string `mapstructure:"username"`
 	Password        string `mapstructure:"password"`
 	SSLMode         string `mapstructure:"sslMode"`
+	// SSLRootCert 是数据库服务端 CA 证书路径，配置后 DSN 会带上 sslrootcert，
+	// 使 sslmode=verify-full 能真正校验服务端身份与域名，而不是只加密不验身。
+	SSLRootCert     string `mapstructure:"sslRootCert"`
 	MaxOpenConns    int    `mapstructure:"maxOpenConns"`
 	MaxIdleConns    int    `mapstructure:"maxIdleConns"`
 	ConnMaxLifeTime int    `mapstructure:"connMaxLifeTime"`
@@ -106,8 +109,18 @@ func (p *Postgres) DSN() string {
 	if ssl == "" {
 		ssl = "disable"
 	}
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s",
-		url.QueryEscape(user), url.QueryEscape(p.Password), host, port, db, ssl)
+	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s%s",
+		url.QueryEscape(user), url.QueryEscape(p.Password), host, port, db, ssl, p.sslRootCertQuery())
+}
+
+// sslRootCertQuery 在配置了 CA 证书路径时追加 sslrootcert 参数。
+// 只对非 disable 的 sslmode 生效：disable 下带证书没有意义，反而容易被误认为"已启用 TLS"。
+func (p *Postgres) sslRootCertQuery() string {
+	cert := strings.TrimSpace(p.SSLRootCert)
+	if cert == "" || strings.EqualFold(strings.TrimSpace(p.SSLMode), "disable") {
+		return ""
+	}
+	return "&sslrootcert=" + url.QueryEscape(cert)
 }
 
 // RTC 是 AIM 通话业务配置。LiveKit 的 API Secret 只允许保存在服务端，

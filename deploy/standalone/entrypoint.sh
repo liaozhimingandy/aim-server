@@ -57,6 +57,7 @@ database: "${POSTGRES_DATABASE:-aim}"
 username: "${POSTGRES_USERNAME:-aim}"
 password: "${POSTGRES_PASSWORD}"
 sslMode: "${POSTGRES_SSL_MODE:-disable}"
+sslRootCert: "${POSTGRES_SSL_ROOT_CERT:-}"
 maxOpenConns: ${POSTGRES_MAX_OPEN_CONNS:-10}
 maxIdleConns: ${POSTGRES_MAX_IDLE_CONNS:-2}
 connMaxLifeTime: ${POSTGRES_CONN_MAX_LIFE_TIME:-30}
