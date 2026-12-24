@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/aim-im/aim-tools/db/pagination"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // UserStore 是 database.User 的 PostgreSQL 实现。
@@ -59,13 +61,13 @@ func (u *UserStore) UpdateByMap(ctx context.Context, userID string, args map[str
 	return errs.Wrap(err)
 }
 
-const userSelectSQL = `select user_id, nickname, face_url, ex, app_manager_level, global_recv_msg_opt, create_time from im_user`
+const userSelectSQL = `select user_id, nickname, face_url, ex, app_manager_level, global_recv_msg_opt, create_time, coalesce(user_name,'') from im_user`
 
 func scanUsers(rs pgx.Rows) ([]*model.User, error) {
 	var out []*model.User
 	for rs.Next() {
 		v := &model.User{}
-		if err := rs.Scan(&v.UserID, &v.Nickname, &v.FaceURL, &v.Ex, &v.AppMangerLevel, &v.GlobalRecvMsgOpt, &v.CreateTime); err != nil {
+		if err := rs.Scan(&v.UserID, &v.Nickname, &v.FaceURL, &v.Ex, &v.AppMangerLevel, &v.GlobalRecvMsgOpt, &v.CreateTime, &v.UserName); err != nil {
 			return nil, errs.Wrap(err)
 		}
 		out = append(out, v)
@@ -88,7 +90,7 @@ func (u *UserStore) Find(ctx context.Context, userIDs []string) ([]*model.User, 
 func (u *UserStore) Take(ctx context.Context, userID string) (*model.User, error) {
 	v := &model.User{}
 	err := u.db.conn(ctx).QueryRow(ctx, userSelectSQL+` where user_id=$1`, userID).
-		Scan(&v.UserID, &v.Nickname, &v.FaceURL, &v.Ex, &v.AppMangerLevel, &v.GlobalRecvMsgOpt, &v.CreateTime)
+		Scan(&v.UserID, &v.Nickname, &v.FaceURL, &v.Ex, &v.AppMangerLevel, &v.GlobalRecvMsgOpt, &v.CreateTime, &v.UserName)
 	if err == pgx.ErrNoRows {
 		return nil, errs.Wrap(database.ErrRecordNotFound)
 	}
@@ -358,4 +360,64 @@ func (u *UserStore) GetAllUserCommand(ctx context.Context, userID string) ([]*us
 		cmds = append(cmds, c)
 	}
 	return cmds, errs.Wrap(rs.Err())
+}
+
+// ---------- 公开用户名（user_name）----------
+//
+// 唯一性由数据库表达式唯一索引 uk_im_user_user_name(lower(user_name)) 保证：
+// 并发设置同名时，只有一个 UPDATE 能成功，另一个拿到 SQLSTATE 23505，
+// 这里统一转换成 database.ErrDuplicateKey，由上层翻译成"用户名已被占用"。
+// 绝不采用"先 SELECT 判断再写入"的方式——那是有竞态的错误做法。
+
+// GetUserName 返回用户的公开用户名（未设置时返回空串）。
+func (u *UserStore) GetUserName(ctx context.Context, userID string) (string, error) {
+	var name string
+	err := u.db.conn(ctx).QueryRow(ctx,
+		`select coalesce(user_name,'') from im_user where user_id=$1`, userID).Scan(&name)
+	if err == pgx.ErrNoRows {
+		return "", errs.Wrap(database.ErrRecordNotFound)
+	}
+	return name, errs.Wrap(err)
+}
+
+// SetUserName 设置或修改用户名。name 为空字符串表示清除（置 NULL，释放该用户名）。
+func (u *UserStore) SetUserName(ctx context.Context, userID string, name string) error {
+	tag, err := u.db.conn(ctx).Exec(ctx,
+		`update im_user set user_name = nullif($2,''), update_time = now() where user_id=$1`, userID, name)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return errs.Wrap(database.ErrDuplicateKey)
+		}
+		return errs.Wrap(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errs.Wrap(database.ErrRecordNotFound)
+	}
+	return nil
+}
+
+// FindByUserName 按用户名精确查找（大小写不敏感）。未设置用户名时返回 ErrRecordNotFound。
+func (u *UserStore) FindByUserName(ctx context.Context, name string) (*model.User, error) {
+	if name == "" {
+		return nil, errs.Wrap(database.ErrRecordNotFound)
+	}
+	v := &model.User{}
+	err := u.db.conn(ctx).QueryRow(ctx, userSelectSQL+` where lower(user_name) = lower($1)`, name).
+		Scan(&v.UserID, &v.Nickname, &v.FaceURL, &v.Ex, &v.AppMangerLevel, &v.GlobalRecvMsgOpt, &v.CreateTime, &v.UserName)
+	if err == pgx.ErrNoRows {
+		return nil, errs.Wrap(database.ErrRecordNotFound)
+	}
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	return v, nil
+}
+
+// isUniqueViolation 判断是否为唯一约束冲突（SQLSTATE 23505）。
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23505"
+	}
+	return false
 }

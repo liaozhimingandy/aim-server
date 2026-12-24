@@ -14,13 +14,13 @@
 
 package cachekey
 
-const (
-	FriendIDsKey        = "FRIEND_IDS:"
-	TwoWayFriendsIDsKey = "COMMON_FRIENDS_IDS:"
-	FriendKey           = "FRIEND_INFO:"
-	IsFriendKey         = "IS_FRIEND:" // local cache key
+var (
+	FriendIDsKey        = Prefix + "FRIEND_IDS:"
+	TwoWayFriendsIDsKey = Prefix + "COMMON_FRIENDS_IDS:"
+	FriendKey           = Prefix + "FRIEND_INFO:"
+	IsFriendKey         = Prefix + "IS_FRIEND:" // local cache key
 	//FriendSyncSortUserIDsKey = "FRIEND_SYNC_SORT_USER_IDS:"
-	FriendMaxVersionKey = "FRIEND_MAX_VERSION:"
+	FriendMaxVersionKey = Prefix + "FRIEND_MAX_VERSION:"
 )
 
 func GetFriendIDsKey(ownerUserID string) string {

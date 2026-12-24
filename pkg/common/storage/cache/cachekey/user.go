@@ -14,9 +14,9 @@
 
 package cachekey
 
-const (
-	UserInfoKey             = "USER_INFO:"
-	UserGlobalRecvMsgOptKey = "USER_GLOBAL_RECV_MSG_OPT_KEY:"
+var (
+	UserInfoKey             = Prefix + "USER_INFO:"
+	UserGlobalRecvMsgOptKey = Prefix + "USER_GLOBAL_RECV_MSG_OPT_KEY:"
 )
 
 func GetUserInfoKey(userID string) string {

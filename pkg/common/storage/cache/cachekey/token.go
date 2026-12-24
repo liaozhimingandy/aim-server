@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-const (
-	UidPidToken = "UID_PID_TOKEN_STATUS:"
+var (
+	UidPidToken = Prefix + "UID_PID_TOKEN_STATUS:"
 )
 
 func GetTokenKey(userID string, platformID int) string {

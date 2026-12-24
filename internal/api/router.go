@@ -146,6 +146,12 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		userRouterGroup.POST("/add_notification_account", u.AddNotificationAccount)
 		userRouterGroup.POST("/update_notification_account", u.UpdateNotificationAccountInfo)
 		userRouterGroup.POST("/search_notification_account", u.SearchNotificationAccount)
+
+		// 公开用户名（user_name）：只能操作自己的用户名，搜索为精确匹配
+		userRouterGroup.GET("/user_name", u.GetMyUserName)
+		userRouterGroup.POST("/set_user_name", u.SetUserName)
+		userRouterGroup.GET("/check_user_name", u.CheckUserName)
+		userRouterGroup.GET("/search_by_user_name", u.SearchByUserName)
 	}
 	// friend routing group
 	{

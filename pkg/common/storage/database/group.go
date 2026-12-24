@@ -25,6 +25,9 @@ type Group interface {
 	Create(ctx context.Context, groups []*model.Group) (err error)
 	UpdateMap(ctx context.Context, groupID string, args map[string]any) (err error)
 	UpdateStatus(ctx context.Context, groupID string, status int32) (err error)
+	// MarkDismissed 写入软删除标记（deleted_at/deleted_by）并把 group_id 记入退役台账。
+	// 群组不做物理删除，group_id 永不复用（D4 决策）。
+	MarkDismissed(ctx context.Context, groupID string, opUserID string) (err error)
 	Find(ctx context.Context, groupIDs []string) (groups []*model.Group, err error)
 	Take(ctx context.Context, groupID string) (group *model.Group, err error)
 	Search(ctx context.Context, keyword string, pagination pagination.Pagination) (total int64, groups []*model.Group, err error)

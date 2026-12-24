@@ -1,12 +1,12 @@
 package cachekey
 
-const (
-	MallocSeq        = "MALLOC_SEQ:"
-	MallocMinSeqLock = "MALLOC_MIN_SEQ:"
+var (
+	MallocSeq        = Prefix + "MALLOC_SEQ:"
+	MallocMinSeqLock = Prefix + "MALLOC_MIN_SEQ:"
 
-	SeqUserMaxSeq  = "SEQ_USER_MAX:"
-	SeqUserMinSeq  = "SEQ_USER_MIN:"
-	SeqUserReadSeq = "SEQ_USER_READ:"
+	SeqUserMaxSeq  = Prefix + "SEQ_USER_MAX:"
+	SeqUserMinSeq  = Prefix + "SEQ_USER_MIN:"
+	SeqUserReadSeq = Prefix + "SEQ_USER_READ:"
 )
 
 func GetMallocSeqKey(conversationID string) string {

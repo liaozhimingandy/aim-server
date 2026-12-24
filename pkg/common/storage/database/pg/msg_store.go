@@ -8,21 +8,27 @@ import (
 	"strings"
 	"time"
 
+	"aim/aim-server/pkg/common/storage/database"
+	"aim/aim-server/pkg/common/storage/model"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/msg"
 	"github.com/aim-im/aim-protocol/sdkws"
-	"aim/aim-server/pkg/common/storage/database"
-	"aim/aim-server/pkg/common/storage/model"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const msgChunk = 100
 
-const revokeIDPrefix = "revoke:"
-
 // MsgStore 是 database.Msg 的 PostgreSQL 实现。
 // 物理模型为 (conversation_id, seq) 行；docID 仍沿用 “会话:块号” 以保持上层契约。
+//
+// 撤回（AIM ID Standard 1.0 §撤回消息）：
+//   - im_message 只保存真实消息，不再写 server_msg_id = "revoke:<conv>:<seq>" 的占位行，
+//     撤回后原消息行保留（内容不删，供审计/举报取证），可见性由 im_message_revoke 表达；
+//   - im_message_revoke 以 (conversation_id, seq) 为主键，天然幂等（重复撤回 = 更新同一行）；
+//   - 读取消息时按 seq 批量关联撤回记录，再合成 MsgRevokeNotification 内容，
+//     与历史数据（旧实现把 revoke 塞在消息行里）在协议层完全等价。
 type MsgStore struct {
 	db *DB
 }
@@ -47,7 +53,7 @@ func seqOfIndex(chunk, index int64) int64 { return chunk*msgChunk + index + 1 }
 
 const msgColumns = `server_msg_id, conversation_id, seq, client_msg_id, sender_id, recv_id, group_id, session_type,
  msg_from, content_type, content, sender_platform_id, sender_nickname, sender_face_url, status, is_read,
- options, offline_push, at_user_id_list, attached_info, ex, send_time, create_time, revoke, del_list`
+ options, offline_push, at_user_id_list, attached_info, ex, send_time, create_time, del_list`
 
 type msgRow struct {
 	ServerMsgID      string
@@ -73,12 +79,15 @@ type msgRow struct {
 	Ex               string
 	SendTime         int64
 	CreateTime       int64
-	Revoke           []byte
 	DelList          []string
+
+	// Revoke 不是 im_message 的列，而是 loadRange 按 seq 从 im_message_revoke 关联出来的结果。
+	Revoke *model.RevokeModel
 }
 
 func (r *msgRow) hasMessage() bool {
-	return !strings.HasPrefix(r.ServerMsgID, revokeIDPrefix) && r.SendTime != 0
+	// 撤回占位行已经不在 im_message 里，这里只需排除从未落盘的空槽位。
+	return r.SendTime != 0
 }
 
 func (r *msgRow) toModelMsg() *model.MsgDataModel {
@@ -99,14 +108,7 @@ func (r *msgRow) toModelMsg() *model.MsgDataModel {
 }
 
 func (r *msgRow) revokeModel() *model.RevokeModel {
-	if len(r.Revoke) == 0 {
-		return nil
-	}
-	rv := &model.RevokeModel{}
-	if err := json.Unmarshal(r.Revoke, rv); err != nil {
-		return nil
-	}
-	return rv
+	return r.Revoke
 }
 
 func scanFullMsgRows(rs pgx.Rows) ([]*msgRow, error) {
@@ -116,7 +118,7 @@ func scanFullMsgRows(rs pgx.Rows) ([]*msgRow, error) {
 		if err := rs.Scan(&r.ServerMsgID, &r.ConversationID, &r.Seq, &r.ClientMsgID, &r.SenderID, &r.RecvID, &r.GroupID,
 			&r.SessionType, &r.MsgFrom, &r.ContentType, &r.Content, &r.SenderPlatformID, &r.SenderNickname,
 			&r.SenderFaceURL, &r.Status, &r.IsRead, &r.Options, &r.OfflinePush, &r.AtUserIDList, &r.AttachedInfo,
-			&r.Ex, &r.SendTime, &r.CreateTime, &r.Revoke, &r.DelList); err != nil {
+			&r.Ex, &r.SendTime, &r.CreateTime, &r.DelList); err != nil {
 			return nil, errs.Wrap(err)
 		}
 		out = append(out, r)
@@ -129,14 +131,12 @@ func (m *MsgStore) Create(ctx context.Context, doc *model.MsgDocModel) error {
 	if err != nil {
 		return err
 	}
-	inserted, total := 0, 0
 	for i, info := range doc.Msg {
 		if info == nil {
 			continue
 		}
 		if info.Msg != nil {
 			md := info.Msg
-			total++
 			ct := md.CreateTime
 			if ct == 0 {
 				ct = time.Now().UnixMilli()
@@ -149,7 +149,7 @@ func (m *MsgStore) Create(ctx context.Context, doc *model.MsgDocModel) error {
 			push := string(marshalJSON(md.OfflinePush))
 			tag, err := m.db.conn(ctx).Exec(ctx,
 				`insert into im_message(`+msgColumns+`)
-				 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,null,'{}'::text[])
+				 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,'{}'::text[])
 				 on conflict (server_msg_id) do nothing`,
 				md.ServerMsgID, conversationID, seq, md.ClientMsgID, md.SendID, md.RecvID, md.GroupID,
 				md.SessionType, md.MsgFrom, md.ContentType, md.Content, md.SenderPlatformID, md.SenderNickname,
@@ -158,27 +158,19 @@ func (m *MsgStore) Create(ctx context.Context, doc *model.MsgDocModel) error {
 			if err != nil {
 				return errs.Wrap(err)
 			}
-			if tag.RowsAffected() > 0 {
-				inserted++
+			if tag.RowsAffected() == 0 {
+				// server_msg_id 已存在：绝不静默丢消息。上层（msgtransfer）据此判定是幂等重试还是真实冲突，
+				// 真实冲突必须体现在日志与重试上，而不是"写成功但库里没有"。
+				return errs.WrapMsg(database.ErrDuplicateKey, "server_msg_id existed", "server_msg_id", md.ServerMsgID)
 			}
 			continue
 		}
 		if info.Revoke != nil {
-			total++
-			seq := seqOfIndex(chunk, int64(i))
-			rv := marshalJSON(info.Revoke)
-			if tag, err := m.db.conn(ctx).Exec(ctx,
-				`insert into im_message(server_msg_id, conversation_id, seq, revoke) values($1,$2,$3,$4)
-				 on conflict (server_msg_id) do nothing`,
-				fmt.Sprintf("%s%s:%d", revokeIDPrefix, conversationID, seq), conversationID, seq, string(rv)); err != nil {
+			// 撤回记录独立成表：不再往 im_message 写 revoke 占位行。
+			if _, err := m.upsertRevoke(ctx, conversationID, seqOfIndex(chunk, int64(i)), info.Revoke); err != nil {
 				return errs.Wrap(err)
-			} else {
-				inserted += int(tag.RowsAffected())
 			}
 		}
-	}
-	if inserted < total {
-		return database.ErrDuplicateKey
 	}
 	return nil
 }
@@ -227,8 +219,7 @@ func (m *MsgStore) updateOne(ctx context.Context, conversationID string, seq int
 		if !ok || rv == nil {
 			return nil, errs.ErrArgs.WrapMsg("invalid revoke value")
 		}
-		return m.db.conn(ctx).Exec(ctx, `update im_message set revoke=$3::jsonb where conversation_id=$1 and seq=$2`,
-			conversationID, seq, string(marshalJSON(rv)))
+		return m.upsertRevoke(ctx, conversationID, seq, rv)
 	default:
 		return nil, errs.ErrArgs.WrapMsg("unsupported update key", "key", key)
 	}
@@ -280,12 +271,82 @@ func (m *MsgStore) FindOneByDocID(ctx context.Context, docID string) (*model.Msg
 	if err != nil {
 		return nil, err
 	}
+	revokes, err := m.loadRevokeRange(ctx, conversationID, lo, hi)
+	if err != nil {
+		return nil, err
+	}
 	doc := &model.MsgDocModel{DocID: docID, Msg: make([]*model.MsgInfoModel, msgChunk)}
 	for _, r := range rows {
+		r.Revoke = revokes[r.Seq]
 		idx := (r.Seq - 1) % msgChunk
-		doc.Msg[idx] = &model.MsgInfoModel{Msg: r.toModelMsg(), Revoke: r.revokeModel(), DelList: r.DelList, IsRead: r.IsRead}
+		doc.Msg[idx] = &model.MsgInfoModel{Msg: r.toModelMsg(), Revoke: r.Revoke, DelList: r.DelList, IsRead: r.IsRead}
 	}
 	return doc, nil
+}
+
+// upsertRevoke 写入/更新一条撤回记录。
+// 主键 (conversation_id, seq) 保证幂等：同一 seq 重复撤回只更新操作人与时间，不会产生第二行。
+func (m *MsgStore) upsertRevoke(ctx context.Context, conversationID string, seq int64, rv *model.RevokeModel) (pgconn.CommandTag, error) {
+	return m.db.conn(ctx).Exec(ctx, `
+		insert into im_message_revoke(conversation_id, seq, message_id, operator_user_id, operator_nickname, operator_role, revoke_time)
+		values($1, $2,
+		       coalesce((select server_msg_id from im_message where conversation_id=$1 and seq=$2), ''),
+		       $3, $4, $5, $6)
+		on conflict (conversation_id, seq) do update set
+			operator_user_id = excluded.operator_user_id,
+			operator_nickname = excluded.operator_nickname,
+			operator_role = excluded.operator_role,
+			revoke_time = excluded.revoke_time`,
+		conversationID, seq, rv.UserID, rv.Nickname, rv.Role, rv.Time)
+}
+
+// loadRevokes 按 seq 批量取撤回记录，避免消息列表 N+1 查询。
+func (m *MsgStore) loadRevokes(ctx context.Context, conversationID string, seqs []int64) (map[int64]*model.RevokeModel, error) {
+	res := make(map[int64]*model.RevokeModel, len(seqs))
+	if len(seqs) == 0 {
+		return res, nil
+	}
+	rs, err := m.db.conn(ctx).Query(ctx,
+		`select seq, operator_user_id, operator_nickname, operator_role, revoke_time
+		 from im_message_revoke where conversation_id=$1 and seq = any($2)`, conversationID, seqs)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	defer rs.Close()
+	for rs.Next() {
+		var (
+			seq int64
+			rv  = &model.RevokeModel{}
+		)
+		if err := rs.Scan(&seq, &rv.UserID, &rv.Nickname, &rv.Role, &rv.Time); err != nil {
+			return nil, errs.Wrap(err)
+		}
+		res[seq] = rv
+	}
+	return res, errs.Wrap(rs.Err())
+}
+
+// loadRevokeRange 取一段 seq 区间的撤回记录（用于整块文档加载）。
+func (m *MsgStore) loadRevokeRange(ctx context.Context, conversationID string, lo, hi int64) (map[int64]*model.RevokeModel, error) {
+	res := make(map[int64]*model.RevokeModel)
+	rs, err := m.db.conn(ctx).Query(ctx,
+		`select seq, operator_user_id, operator_nickname, operator_role, revoke_time
+		 from im_message_revoke where conversation_id=$1 and seq between $2 and $3`, conversationID, lo, hi)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	defer rs.Close()
+	for rs.Next() {
+		var (
+			seq int64
+			rv  = &model.RevokeModel{}
+		)
+		if err := rs.Scan(&seq, &rv.UserID, &rv.Nickname, &rv.Role, &rv.Time); err != nil {
+			return nil, errs.Wrap(err)
+		}
+		res[seq] = rv
+	}
+	return res, errs.Wrap(rs.Err())
 }
 
 func (m *MsgStore) loadRange(ctx context.Context, conversationID string, seqs []int64) (map[int64]*msgRow, error) {
@@ -301,8 +362,15 @@ func (m *MsgStore) loadRange(ctx context.Context, conversationID string, seqs []
 	if err != nil {
 		return nil, err
 	}
+	revokes, err := m.loadRevokes(ctx, conversationID, seqs)
+	if err != nil {
+		return nil, err
+	}
 	res := make(map[int64]*msgRow, len(rows))
 	for _, r := range rows {
+		if rv, ok := revokes[r.Seq]; ok {
+			r.Revoke = rv
+		}
 		res[r.Seq] = r
 	}
 	return res, nil
@@ -396,7 +464,7 @@ func (m *MsgStore) newestOrOldest(ctx context.Context, conversationID string, ne
 		order = "desc"
 	}
 	rs, err := m.db.conn(ctx).Query(ctx, `select `+msgColumns+` from im_message
-		 where conversation_id=$1 and status < $2 and server_msg_id not like '`+revokeIDPrefix+`%'
+		 where conversation_id=$1 and status < $2
 		 order by seq `+order+` limit 1`, conversationID, constant.MsgStatusHasDeleted)
 	if err != nil {
 		return nil, errs.Wrap(err)
@@ -410,6 +478,11 @@ func (m *MsgStore) newestOrOldest(ctx context.Context, conversationID string, ne
 		return nil, errs.Wrap(model.ErrMsgListNotExist)
 	}
 	r := rows[0]
+	if revokes, rerr := m.loadRevokes(ctx, conversationID, []int64{r.Seq}); rerr != nil {
+		return nil, rerr
+	} else {
+		r.Revoke = revokes[r.Seq]
+	}
 	md := r.toModelMsg()
 	rv := r.revokeModel()
 	applyRevoke(md, rv)
@@ -514,11 +587,26 @@ func (m *MsgStore) SearchMessage(ctx context.Context, req *msg.SearchMessageReq)
 	if err != nil {
 		return 0, nil, err
 	}
+	seqByConv := make(map[string][]int64, len(rows))
+	for _, r := range rows {
+		seqByConv[r.ConversationID] = append(seqByConv[r.ConversationID], r.Seq)
+	}
+	revokesByConv := make(map[string]map[int64]*model.RevokeModel, len(seqByConv))
+	for convID, seqs := range seqByConv {
+		rv, rerr := m.loadRevokes(ctx, convID, seqs)
+		if rerr != nil {
+			return 0, nil, rerr
+		}
+		revokesByConv[convID] = rv
+	}
 	res := make([]*model.MsgInfoModel, 0, len(rows))
 	for _, r := range rows {
+		if rv, ok := revokesByConv[r.ConversationID][r.Seq]; ok {
+			r.Revoke = rv
+		}
 		md := r.toModelMsg()
 		applyRevoke(md, r.revokeModel())
-		res = append(res, &model.MsgInfoModel{Msg: md, DelList: r.DelList, IsRead: r.IsRead})
+		res = append(res, &model.MsgInfoModel{Msg: md, Revoke: r.Revoke, DelList: r.DelList, IsRead: r.IsRead})
 	}
 	return total, res, nil
 }

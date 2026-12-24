@@ -99,8 +99,12 @@ func TestNewCallIDUniqueShape(t *testing.T) {
 		if err != nil {
 			t.Fatalf("newCallID: %v", err)
 		}
-		if len(id) != 16 {
-			t.Fatalf("call id %q length=%d want 16", id, len(id))
+		// AIM ID Standard 1.0：call_id 统一 UUIDv7（32 位小写十六进制、第 13 位固定为版本号 7）。
+		if len(id) != 32 {
+			t.Fatalf("call id %q length=%d want 32", id, len(id))
+		}
+		if id[12] != '7' {
+			t.Fatalf("call id %q is not UUIDv7", id)
 		}
 		if _, dup := seen[id]; dup {
 			t.Fatalf("duplicate call id %q", id)

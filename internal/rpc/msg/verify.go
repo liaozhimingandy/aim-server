@@ -15,14 +15,12 @@
 package msg
 
 import (
+	"aim/aim-server/pkg/common/idgen"
 	"aim/aim-server/pkg/common/msgcontent"
 	"aim/aim-server/pkg/common/servererrs"
 	"context"
 	"github.com/aim-im/aim-tools/utils/datautil"
-	"github.com/aim-im/aim-tools/utils/encrypt"
 	"github.com/aim-im/aim-tools/utils/timeutil"
-	"math/rand"
-	"strconv"
 	"time"
 
 	"github.com/aim-im/aim-protocol/constant"
@@ -262,9 +260,12 @@ func (m *msgServer) encapsulateMsgData(msg *sdkws.MsgData) {
 	}
 }
 
+// GetMsgID 生成服务端消息主键 server_msg_id。
+// AIM ID Standard 1.0：统一 UUIDv7（32 位小写十六进制、毫秒时间有序、62 位随机不可预测）。
+// 旧实现是 MD5(时间字符串 + 发送者 + 随机数)：既不能按 ID 粗略排序，也无法从 ID 定位写入时间。
+// sendID 仅为兼容既有调用签名保留，不再参与生成（避免把用户信息编码进主键）。
 func GetMsgID(sendID string) string {
-	t := timeutil.GetCurrentTimeFormatted()
-	return encrypt.Md5(t + "-" + sendID + "-" + strconv.Itoa(rand.Int()))
+	return idgen.New()
 }
 
 func (m *msgServer) modifyMessageByUserMessageReceiveOpt(ctx context.Context, userID, conversationID string, sessionType int, pb *msg.SendMsgReq) (bool, error) {

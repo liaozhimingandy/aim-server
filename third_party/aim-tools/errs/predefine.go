@@ -7,6 +7,7 @@ const (
 	NoPermissionError   = 1002 // Insufficient permission
 	DuplicateKeyError   = 1003
 	RecordNotFoundError = 1004 // Record does not exist
+	LimitExceededError  = 1005 // 请求过于频繁（限流）
 
 	TokenExpiredError     = 1501
 	TokenInvalidError     = 1502
@@ -24,6 +25,7 @@ var (
 	ErrNoPermission     = NewCodeError(NoPermissionError, "NoPermissionError")
 	ErrInternalServer   = NewCodeError(ServerInternalError, "ServerInternalError")
 	ErrRecordNotFound   = NewCodeError(RecordNotFoundError, "RecordNotFoundError")
+	ErrLimitExceeded    = NewCodeError(LimitExceededError, "LimitExceededError")
 	ErrDuplicateKey     = NewCodeError(DuplicateKeyError, "DuplicateKeyError")
 	ErrTokenExpired     = NewCodeError(TokenExpiredError, "TokenExpiredError")
 	ErrTokenInvalid     = NewCodeError(TokenInvalidError, "TokenInvalidError")

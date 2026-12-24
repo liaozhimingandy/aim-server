@@ -16,6 +16,7 @@ import (
 
 	"aim/aim-server/pkg/auth/aimtoken"
 	"aim/aim-server/pkg/auth/logto"
+	"aim/aim-server/pkg/common/idgen"
 	"aim/aim-server/pkg/common/storage/model"
 )
 
@@ -298,14 +299,12 @@ func validDeviceID(id string) bool {
 	return true
 }
 
+// defaultUserID 生成新用户内部主键。
+// AIM ID Standard 1.0：用户内部 ID 用 UUIDv7（32 位小写十六进制），保留 u_ 前缀以便人工识别与日志排查；
+// 与账户中心 account_id 完全解耦，绝不由手机号/邮箱/昵称派生。旧实现是 9 字节随机 token，
+// 降级分支还会退化成秒级时间戳（同秒并发首次登录会撞主键），这里一并消除。
 func defaultUserID() string {
-	raw, err := aimtoken.RandomToken(9)
-	if err != nil {
-		return "u_" + time.Now().Format("20060102150405")
-	}
-	// 去掉 base64url 里的 - 和 _，得到人可读的 user_id。
-	raw = strings.NewReplacer("-", "", "_", "").Replace(raw)
-	return "u_" + strings.ToLower(raw)
+	return idgen.NewWithPrefix("u_")
 }
 func (s *Service) resolveUser(ctx context.Context, identity *logto.Identity) (string, string, string, error) {
 	userID, err := s.store.FindUserIDByAccountID(ctx, identity.Subject)

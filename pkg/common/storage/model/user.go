@@ -26,6 +26,9 @@ type User struct {
 	AppMangerLevel   int32     `bson:"app_manger_level"`
 	GlobalRecvMsgOpt int32     `bson:"global_recv_msg_opt"`
 	CreateTime       time.Time `bson:"create_time"`
+	// UserName 是用户自定义公开用户名（可空、全局唯一、大小写不敏感）。
+	// 与内部 user_id（UUIDv7）、account_id（账户中心）、nickname（可重复昵称）严格分离。
+	UserName string `bson:"user_name"`
 }
 
 func (u *User) GetNickname() string {

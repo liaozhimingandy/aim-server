@@ -16,11 +16,11 @@ package cachekey
 
 import "strconv"
 
-const (
-	object          = "OBJECT:"
-	s3              = "S3:"
-	objectImageInfo = "S3:IMAGE:"
-	objectThumbnail = "S3:THUMBNAIL:"
+var (
+	object          = Prefix + "OBJECT:"
+	s3              = Prefix + "S3:"
+	objectImageInfo = Prefix + "S3:IMAGE:"
+	objectThumbnail = Prefix + "S3:THUMBNAIL:"
 )
 
 func GetObjectKey(engine string, name string) string {

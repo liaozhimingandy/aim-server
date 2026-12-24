@@ -37,6 +37,9 @@ import (
 	"github.com/aim-im/aim-tools/db/redisutil"
 
 	"aim/aim-server/pkg/authverify"
+	"aim/aim-server/pkg/common/storage/database"
+	"aim/aim-server/pkg/common/username"
+	"github.com/aim-im/aim-tools/mcontext"
 	"aim/aim-server/pkg/common/convert"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/controller"
@@ -682,4 +685,97 @@ func (s *userServer) SortQuery(ctx context.Context, req *pbuser.SortQueryReq) (*
 		return nil, err
 	}
 	return &pbuser.SortQueryResp{Users: convert.UsersDB2Pb(users)}, nil
+}
+// ---------- 公开用户名（user_name）----------
+//
+// 安全约定：
+//   - 只能改自己的用户名：userID 一律取 mcontext.GetOpUserID(ctx)，
+//     绝不使用请求里传入的 userID，避免越权改他人用户名；
+//   - 用户名不是认证凭证、不是权限凭证，只做展示与精确搜索；
+//   - 搜索结果只返回公开字段，不含 account_id、手机号、邮箱。
+
+// GetUserName 获取指定用户的用户名。仅允许查自己（或管理员），避免批量探测"谁在用某个号"。
+func (s *userServer) GetUserName(ctx context.Context, req *pbuser.GetUserNameReq) (*pbuser.GetUserNameResp, error) {
+	target := req.UserID
+	if target == "" {
+		target = mcontext.GetOpUserID(ctx)
+	}
+	if target != mcontext.GetOpUserID(ctx) && !authverify.IsAppManagerUid(ctx, s.config.Share.IMAdminUserID) {
+		return nil, errs.ErrNoPermission.WrapMsg("can only get your own user name")
+	}
+	name, err := s.db.GetUserName(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return &pbuser.GetUserNameResp{UserID: target, UserName: name, Set: name != ""}, nil
+}
+
+// SetUserName 设置/修改当前登录用户的用户名。空字符串表示清除（释放该用户名）。
+func (s *userServer) SetUserName(ctx context.Context, req *pbuser.SetUserNameReq) (*pbuser.SetUserNameResp, error) {
+	opUserID := mcontext.GetOpUserID(ctx)
+	if opUserID == "" {
+		return nil, errs.ErrNoPermission.WrapMsg("caller is required")
+	}
+	// 请求里带了别人的 userID 一律拒绝，防止越权
+	if req.UserID != "" && req.UserID != opUserID {
+		return nil, errs.ErrNoPermission.WrapMsg("can not set user name for others")
+	}
+	name := username.Normalize(req.UserName)
+	if reason := username.Validate(name); reason != "" {
+		return nil, errs.ErrArgs.WrapMsg(userNameReasonMessage(reason))
+	}
+	// 唯一性完全交给数据库唯一索引：并发同名只有一个能成功
+	if err := s.db.SetUserName(ctx, opUserID, name); err != nil {
+		if errors.Is(err, database.ErrDuplicateKey) {
+			return nil, errs.ErrArgs.WrapMsg(userNameReasonMessage(username.ReasonTaken))
+		}
+		return nil, err
+	}
+	return &pbuser.SetUserNameResp{UserName: name, Normalized: username.Normalize(name)}, nil
+}
+
+// CheckUserNameAvailable 用户名可用性检查。仅作交互辅助，最终以 SetUserName 的唯一约束为准。
+func (s *userServer) CheckUserNameAvailable(ctx context.Context, req *pbuser.CheckUserNameReq) (*pbuser.CheckUserNameResp, error) {
+	name := username.Normalize(req.UserName)
+	if reason := username.Validate(name); reason != "" {
+		return &pbuser.CheckUserNameResp{Available: false, Reason: string(reason), Normalized: name}, nil
+	}
+	// 已存在且不是自己 → 不可用
+	if u, err := s.db.FindByUserName(ctx, name); err == nil {
+		if u.UserID == mcontext.GetOpUserID(ctx) {
+			return &pbuser.CheckUserNameResp{Available: true, Normalized: name, Reason: string(username.ReasonUnchanged)}, nil
+		}
+		return &pbuser.CheckUserNameResp{Available: false, Reason: string(username.ReasonTaken), Normalized: name}, nil
+	}
+	return &pbuser.CheckUserNameResp{Available: true, Normalized: name}, nil
+}
+
+// GetUserByUserName 按用户名精确搜索用户（大小写不敏感），只返回公开名片字段。
+func (s *userServer) GetUserByUserName(ctx context.Context, req *pbuser.GetUserByUserNameReq) (*pbuser.GetUserByUserNameResp, error) {
+	name := username.Normalize(req.UserName)
+	if username.Validate(name) != "" {
+		return &pbuser.GetUserByUserNameResp{Found: false}, nil
+	}
+	u, err := s.db.FindByUserName(ctx, name)
+	if err != nil {
+		if errors.Is(err, database.ErrRecordNotFound) {
+			return &pbuser.GetUserByUserNameResp{Found: false}, nil
+		}
+		return nil, err
+	}
+	return &pbuser.GetUserByUserNameResp{Found: true, User: convert.UserDB2Pb(u)}, nil
+}
+
+// userNameReasonMessage 把原因码翻译成可直接展示给用户的中文提示。
+func userNameReasonMessage(reason username.Reason) string {
+	switch reason {
+	case username.ReasonEmpty:
+		return "用户名不能为空"
+	case username.ReasonTaken:
+		return "该用户名已被占用"
+	case username.ReasonReserved:
+		return "该用户名不可用（保留字）"
+	default:
+		return "用户名格式不合法：3~32 位，只能包含字母、数字、下划线，且必须以字母开头"
+	}
 }

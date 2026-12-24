@@ -23,7 +23,7 @@ import (
 )
 
 func UserDB2Pb(user *relationtb.User) *sdkws.UserInfo {
-	return &sdkws.UserInfo{
+	info := &sdkws.UserInfo{
 		UserID:           user.UserID,
 		Nickname:         user.Nickname,
 		FaceURL:          user.FaceURL,
@@ -32,6 +32,9 @@ func UserDB2Pb(user *relationtb.User) *sdkws.UserInfo {
 		AppMangerLevel:   user.AppMangerLevel,
 		GlobalRecvMsgOpt: user.GlobalRecvMsgOpt,
 	}
+	// userName 是可空公开用户名：未设置时保持空串，客户端按"未设置"处理。
+	info.UserName = user.UserName
+	return info
 }
 
 func UsersDB2Pb(users []*relationtb.User) []*sdkws.UserInfo {

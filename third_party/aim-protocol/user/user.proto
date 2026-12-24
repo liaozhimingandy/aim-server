@@ -426,4 +426,60 @@ service user {
 
   rpc pageUserClientConfig(pageUserClientConfigReq) returns (pageUserClientConfigResp);
 
+  // ---------- 用户公开用户名（user_name）----------
+  // 获取指定用户的用户名（userID 由调用方从 Token 解出，不接受客户端传入他人身份）
+  rpc getUserName(getUserNameReq) returns (getUserNameResp);
+  // 设置/修改用户名（同一接口，传空字符串表示清除）
+  rpc setUserName(setUserNameReq) returns (setUserNameResp);
+  // 用户名可用性检查（交互辅助，最终以 setUserName 的唯一约束为准）
+  rpc checkUserNameAvailable(checkUserNameReq) returns (checkUserNameResp);
+  // 通过用户名精确搜索用户（大小写不敏感），返回公开名片信息
+  rpc getUserByUserName(getUserByUserNameReq) returns (getUserByUserNameResp);
+
+}
+
+// ---------- user_name 相关消息 ----------
+
+message getUserNameReq {
+  string userID = 1;
+}
+
+message getUserNameResp {
+  string userID = 1;
+  string userName = 2;
+  // 是否已设置。false 表示该用户没有用户名（客户端展示"未设置"）
+  bool set = 3;
+}
+
+message setUserNameReq {
+  string userID = 1;
+  // 期望设置的用户名；空字符串表示清除
+  string userName = 2;
+}
+
+message setUserNameResp {
+  string userName = 1;
+  // 服务端规范化后的用户名（ASCII 小写），便于客户端即时展示
+  string normalized = 2;
+}
+
+message checkUserNameReq {
+  string userName = 1;
+}
+
+message checkUserNameResp {
+  bool available = 1;
+  // 不可用的原因码：invalid_format / taken / reserved / empty
+  string reason = 2;
+  string normalized = 3;
+}
+
+message getUserByUserNameReq {
+  string userName = 1;
+}
+
+message getUserByUserNameResp {
+  bool found = 1;
+  // 只返回公开字段（userID/nickname/faceURL/userName/ex），不含 account_id、手机号、邮箱
+  sdkws.UserInfo user = 2;
 }

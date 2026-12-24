@@ -37,6 +37,12 @@ type UserDatabase interface {
 	Find(ctx context.Context, userIDs []string) (users []*model.User, err error)
 	// Find userInfo By Nickname
 	FindByNickname(ctx context.Context, nickname string) (users []*model.User, err error)
+	// GetUserName 返回用户公开用户名（未设置返回空串）
+	GetUserName(ctx context.Context, userID string) (string, error)
+	// SetUserName 设置/修改用户名（空串=清除），唯一性由数据库唯一索引保证
+	SetUserName(ctx context.Context, userID string, name string) error
+	// FindByUserName 按用户名精确搜索（大小写不敏感）
+	FindByUserName(ctx context.Context, name string) (*model.User, error)
 	// Find notificationAccounts
 	FindNotification(ctx context.Context, level int64) (users []*model.User, err error)
 	// Create Insert multiple external guarantees that the userID is not repeated and does not exist in the storage
@@ -133,6 +139,24 @@ func (u *userDatabase) Find(ctx context.Context, userIDs []string) (users []*mod
 
 func (u *userDatabase) FindByNickname(ctx context.Context, nickname string) (users []*model.User, err error) {
 	return u.userDB.TakeByNickname(ctx, nickname)
+}
+
+// GetUserName 返回用户公开用户名（未设置返回空串）。用户名不缓存，避免多端改名后读到旧值。
+func (u *userDatabase) GetUserName(ctx context.Context, userID string) (string, error) {
+	return u.userDB.GetUserName(ctx, userID)
+}
+
+// SetUserName 设置/修改用户名，成功后清掉用户信息缓存，确保多端立刻读到新用户名。
+func (u *userDatabase) SetUserName(ctx context.Context, userID string, name string) error {
+	if err := u.userDB.SetUserName(ctx, userID, name); err != nil {
+		return err
+	}
+	return u.cache.DelUsersInfo(userID).ChainExecDel(ctx)
+}
+
+// FindByUserName 按用户名精确搜索（大小写不敏感）。
+func (u *userDatabase) FindByUserName(ctx context.Context, name string) (*model.User, error) {
+	return u.userDB.FindByUserName(ctx, name)
 }
 
 func (u *userDatabase) FindNotification(ctx context.Context, level int64) (users []*model.User, err error) {

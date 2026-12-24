@@ -18,26 +18,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
-	"math/rand"
-	"strconv"
 	"strings"
 	"time"
 
 	"aim/aim-server/pkg/rpcli"
 
 	"aim/aim-server/pkg/common/config"
+	"aim/aim-server/pkg/common/idgen"
 	"aim/aim-server/pkg/common/storage/common"
 	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/common/webhook"
 	"aim/aim-server/pkg/localcache"
 
-	"github.com/aim-im/aim-protocol/constant"
-	pbconversation "github.com/aim-im/aim-protocol/conversation"
-	pbgroup "github.com/aim-im/aim-protocol/group"
-	"github.com/aim-im/aim-protocol/sdkws"
-	"github.com/aim-im/aim-protocol/wrapperspb"
 	"aim/aim-server/pkg/authverify"
 	"aim/aim-server/pkg/callbackstruct"
 	"aim/aim-server/pkg/common/convert"
@@ -46,6 +39,11 @@ import (
 	"aim/aim-server/pkg/common/storage/database/pg"
 	"aim/aim-server/pkg/msgprocessor"
 	"aim/aim-server/pkg/notification/grouphash"
+	"github.com/aim-im/aim-protocol/constant"
+	pbconversation "github.com/aim-im/aim-protocol/conversation"
+	pbgroup "github.com/aim-im/aim-protocol/group"
+	"github.com/aim-im/aim-protocol/sdkws"
+	"github.com/aim-im/aim-protocol/wrapperspb"
 	"github.com/aim-im/aim-tools/db/redisutil"
 	"github.com/aim-im/aim-tools/discovery"
 	"github.com/aim-im/aim-tools/errs"
@@ -53,7 +51,6 @@ import (
 	"github.com/aim-im/aim-tools/mcontext"
 	"github.com/aim-im/aim-tools/mw/specialerror"
 	"github.com/aim-im/aim-tools/utils/datautil"
-	"github.com/aim-im/aim-tools/utils/encrypt"
 	"google.golang.org/grpc"
 )
 
@@ -179,11 +176,11 @@ func (s *groupServer) GenGroupID(ctx context.Context, groupID *string) error {
 			return err
 		}
 	}
-	for i := 0; i < 10; i++ {
-		id := encrypt.Md5(strings.Join([]string{mcontext.GetOperationID(ctx), strconv.FormatInt(time.Now().UnixNano(), 10), strconv.Itoa(rand.Int())}, ",;,"))
-		bi := big.NewInt(0)
-		bi.SetString(id[0:8], 16)
-		id = bi.String()
+	// AIM ID Standard 1.0：群 ID 统一 UUIDv7（32 位小写十六进制）。
+	// 旧实现是 MD5 前 8 位十六进制转十进制：32 位空间、纯数字、可枚举，能被暴力扫群。
+	// 改为 UUIDv7 后熵足够大，同时保留「已存在则重试」的防御性判断。
+	for i := 0; i < 5; i++ {
+		id := idgen.New()
 		_, err := s.db.TakeGroup(ctx, id)
 		if err == nil {
 			continue
@@ -1446,9 +1443,11 @@ func (s *groupServer) DismissGroup(ctx context.Context, req *pbgroup.DismissGrou
 		return nil, err
 	}
 	if !req.DeleteMember && group.Status == constant.GroupStatusDismissed {
-		return nil, servererrs.ErrDismissedAlready.WrapMsg("group status is dismissed")
+		// D4：解散必须幂等。重复解散直接返回成功，不报错、不重复写退役台账，
+		// 避免"群主点了两次"或"管理员后台与群主同时操作"时报错。
+		return &pbgroup.DismissGroupResp{}, nil
 	}
-	if err := s.db.DismissGroup(ctx, req.GroupID, req.DeleteMember); err != nil {
+	if err := s.db.DismissGroup(ctx, req.GroupID, mcontext.GetOpUserID(ctx), req.DeleteMember); err != nil {
 		return nil, err
 	}
 	if !req.DeleteMember {

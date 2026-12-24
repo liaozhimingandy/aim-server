@@ -44,6 +44,8 @@ func (r *ApiResponse) MarshalJSON() ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
+			// D1：seq 类字段在 JSON 边界统一输出为字符串，避免 JS Number 精度丢失。
+			data = StringifySeqs(data)
 			tmp.Data = json.RawMessage(data)
 		}
 	}

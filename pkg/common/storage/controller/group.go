@@ -45,7 +45,8 @@ type GroupDatabase interface {
 	// UpdateGroup updates the properties of a group identified by its ID.
 	UpdateGroup(ctx context.Context, groupID string, data map[string]any) error
 	// DismissGroup disbands a group and optionally removes its members based on the deleteMember flag.
-	DismissGroup(ctx context.Context, groupID string, deleteMember bool) error
+	// opUserID 是解散操作人（群主或后台管理员），写入 im_group.deleted_by 供审计。
+	DismissGroup(ctx context.Context, groupID string, opUserID string, deleteMember bool) error
 
 	// TakeGroupMember retrieves a specific group member by group ID and user ID.
 	TakeGroupMember(ctx context.Context, groupID string, userID string) (groupMember *model.GroupMember, err error)
@@ -257,10 +258,14 @@ func (g *groupDatabase) UpdateGroup(ctx context.Context, groupID string, data ma
 	})
 }
 
-func (g *groupDatabase) DismissGroup(ctx context.Context, groupID string, deleteMember bool) error {
+func (g *groupDatabase) DismissGroup(ctx context.Context, groupID string, opUserID string, deleteMember bool) error {
 	return g.ctxTx.Transaction(ctx, func(ctx context.Context) error {
 		c := g.cache.CloneGroupCache()
 		if err := g.groupDB.UpdateStatus(ctx, groupID, constant.GroupStatusDismissed); err != nil {
+			return err
+		}
+		// D4：软删除标记 + 群 ID 退役台账（同一事务，保证"已解散"和"已退役"不会只发生一半）。
+		if err := g.groupDB.MarkDismissed(ctx, groupID, opUserID); err != nil {
 			return err
 		}
 		if deleteMember {

@@ -18,9 +18,9 @@ import (
 	"strconv"
 )
 
-const (
-	sendMsgFailedFlag = "SEND_MSG_FAILED_FLAG:"
-	messageCache      = "MSG_CACHE:"
+var (
+	sendMsgFailedFlag = Prefix + "SEND_MSG_FAILED_FLAG:"
+	messageCache      = Prefix + "MSG_CACHE:"
 )
 
 func GetMsgCacheKey(conversationID string, seq int64) string {

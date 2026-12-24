@@ -3,9 +3,8 @@
 package rtc
 
 import (
+	"aim/aim-server/pkg/common/idgen"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -754,10 +753,8 @@ func scanCall(row pgx.Row) (*Call, error) {
 	return &c, nil
 }
 
+// newCallID 生成通话主键。AIM ID Standard 1.0：统一 UUIDv7（32 位小写十六进制）。
+// 旧实现只有 64 位随机、不携带时间信息；通话记录既需要时间有序也需要不可预测。
 func newCallID() (string, error) {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+	return idgen.New(), nil
 }

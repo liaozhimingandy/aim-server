@@ -71,6 +71,10 @@ func (s *AuthStore) BindAccountID(ctx context.Context, userID, accountID string)
 }
 
 // CreateUserWithAccount 创建 AIM 用户并写入 account_id（同一事务，避免出现无归属的半成品）。
+//
+// aim_id 由数据库分配（AIM ID Standard 1.0 §aim_id，D2 决策）：对外公开的数字身份，
+// 由序列 seq_aim_id 原子分配 + 唯一约束兜底，不含时间、账户中心 ID 或任何个人信息。
+// 这里不再显式写 aim_id，交给列默认值 nextval('seq_aim_id')，保证任何插入路径都不会漏分配。
 func (s *AuthStore) CreateUserWithAccount(ctx context.Context, userID, nickname, faceURL, accountID string) error {
 	tx, err := s.db.begin(ctx)
 	if err != nil {

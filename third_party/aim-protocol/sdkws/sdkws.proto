@@ -69,6 +69,8 @@ message UserInfo {
   int64 createTime = 5;
   int32 appMangerLevel = 6;
   int32 globalRecvMsgOpt = 7;
+  // 用户自定义公开用户名（可空、全局唯一、大小写不敏感）。
+  string userName = 8;
 }
 
 message UserInfoWithEx {

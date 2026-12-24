@@ -18,11 +18,11 @@ import (
 	"strconv"
 )
 
-const (
-	getuiToken              = "GETUI_TOKEN"
-	getuiTaskID             = "GETUI_TASK_ID"
-	fmcToken                = "FCM_TOKEN:"
-	userBadgeUnreadCountSum = "USER_BADGE_UNREAD_COUNT_SUM:"
+var (
+	getuiToken              = Prefix + "GETUI_TOKEN"
+	getuiTaskID             = Prefix + "GETUI_TASK_ID"
+	fmcToken                = Prefix + "FCM_TOKEN:"
+	userBadgeUnreadCountSum = Prefix + "USER_BADGE_UNREAD_COUNT_SUM:"
 )
 
 func GetFcmAccountTokenKey(account string, platformID int) string {

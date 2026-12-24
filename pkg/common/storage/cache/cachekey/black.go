@@ -14,9 +14,9 @@
 
 package cachekey
 
-const (
-	BlackIDsKey = "BLACK_IDS:"
-	IsBlackKey  = "IS_BLACK:" // local cache
+var (
+	BlackIDsKey = Prefix + "BLACK_IDS:"
+	IsBlackKey  = Prefix + "IS_BLACK:" // local cache
 )
 
 func GetBlackIDsKey(ownerUserID string) string {

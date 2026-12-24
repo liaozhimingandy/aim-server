@@ -2,13 +2,12 @@ package pg
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"aim/aim-server/pkg/common/idgen"
 	"aim/aim-server/pkg/common/storage/model"
 	"github.com/jackc/pgx/v5"
 )
@@ -39,13 +38,10 @@ type AccountOperationResult struct {
 	Changed bool
 }
 
+// newAccountRecordID 生成封禁/解封操作记录主键。
+// AIM ID Standard 1.0：统一 UUIDv7 + ban_ 前缀；旧实现是 96 位纯随机，无时间信息。
 func newAccountRecordID() string {
-	b := make([]byte, 12)
-	if _, err := rand.Read(b); err != nil {
-		// crypto/rand 失败极罕见；退回纳秒时间戳保证仍可落库，不阻断安全操作。
-		return fmt.Sprintf("ban_%d", time.Now().UnixNano())
-	}
-	return "ban_" + hex.EncodeToString(b)
+	return idgen.NewWithPrefix("ban_")
 }
 
 const banRecordColumns = `id, operation_id, request_id, user_id, target_user_id, operator_admin_id,

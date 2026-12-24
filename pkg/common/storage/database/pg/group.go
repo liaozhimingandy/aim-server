@@ -90,6 +90,29 @@ func (g *GroupStore) UpdateStatus(ctx context.Context, groupID string, status in
 	return errs.Wrap(err)
 }
 
+// MarkDismissed 记录群解散的软删除信息，并把 group_id 写入退役台账（幂等）。
+//
+// 幂等性：deleted_at 只写一次；退役台账用 on conflict do nothing，
+// 重复解散（管理员/群主同时点）不会报错也不会产生重复记录。
+func (g *GroupStore) MarkDismissed(ctx context.Context, groupID string, opUserID string) error {
+	conn := g.db.conn(ctx)
+	if _, err := conn.Exec(ctx,
+		`update im_group
+		    set deleted_at = coalesce(deleted_at, now()),
+		        deleted_by = case when deleted_by = '' then $2 else deleted_by end,
+		        delete_reason = case when delete_reason = '' then 'dismissed' else delete_reason end
+		  where group_id = $1`, groupID, opUserID); err != nil {
+		return errs.Wrap(err)
+	}
+	if _, err := conn.Exec(ctx,
+		`insert into im_group_id_retired (group_id, group_name, owner_user_id, reason)
+		 select group_id, group_name, creator_user_id, 'dismissed' from im_group where group_id = $1
+		 on conflict (group_id) do nothing`, groupID); err != nil {
+		return errs.Wrap(err)
+	}
+	return nil
+}
+
 func (g *GroupStore) Find(ctx context.Context, groupIDs []string) ([]*model.Group, error) {
 	if len(groupIDs) == 0 {
 		return nil, nil

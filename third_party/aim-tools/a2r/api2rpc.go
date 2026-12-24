@@ -110,6 +110,9 @@ func (b jsonBinding) Bind(req *http.Request, obj any) error {
 }
 
 func (jsonBinding) BindBody(body []byte, obj any) error {
+	// D1：客户端可能把 seq 传成字符串（"123456789012"），这里统一转回数字再绑定，
+	// 保证字符串协议对 int64 字段可用，同时继续兼容老客户端的数字写法。
+	body = apiresp.NumericizeSeqs(body)
 	if err := jsonutil.JsonUnmarshal(body, obj); err != nil {
 		return err
 	}
