@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -40,6 +41,33 @@ func (r *RTC) ValidateSecurity() error {
 	}
 	if strings.TrimSpace(r.LiveKitAPISecret) == "" {
 		return fmt.Errorf("aim-rtc.yml: livekitAPISecret is empty; set RTC_LIVEKITAPISECRET")
+	}
+	if err := ValidateLiveKitClientURL(r.LiveKitURL); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ValidateLiveKitClientURL 校验下发给客户端的 LiveKit 地址。
+//
+// livekitURL 会被原样写进通话 JoinToken 的 url 字段，由客户端直接用来建连；
+// 一旦配成 http://192.168.x.x:10005 这类非 ws(s) 地址，服务端仍然照旧签发 Token，
+// 客户端拿到后只能连接失败/超时（现场表现就是“发起通话提示超时”）。所以这里在启动阶段直接拒绝。
+func ValidateLiveKitClientURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("aim-rtc.yml: livekitURL %q is not a valid URL: %w", trimmed, err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "ws", "wss":
+	case "":
+		return fmt.Errorf("aim-rtc.yml: livekitURL %q is missing a scheme; use wss://<host> (TLS) or ws://<host> (LAN only)", trimmed)
+	default:
+		return fmt.Errorf("aim-rtc.yml: livekitURL %q uses scheme %q; LiveKit clients only connect over ws:// or wss://, set RTC_LIVEKITURL accordingly", trimmed, u.Scheme)
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("aim-rtc.yml: livekitURL %q has no host", trimmed)
 	}
 	return nil
 }

@@ -45,7 +45,9 @@ var (
 	ErrCallBusy       = errors.New("participant already has an active call")
 	ErrStateConflict  = errors.New("call state conflict")
 	ErrRTCDisabled    = errors.New("rtc disabled")
-	ErrInvalidArgs    = errors.New("invalid call arguments")
+	// ErrRTCBadURL 表示 RTC_LIVEKITURL 不是一个客户端可连接 ws/wss 地址（例如配成了 http://192.168.x.x:10005）。
+	ErrRTCBadURL   = errors.New("rtc livekit url is not a connectable ws/wss address")
+	ErrInvalidArgs = errors.New("invalid call arguments")
 	// ErrDeviceUnauthorized 表示该 user 的该设备不是本通话绑定的授权设备。
 	// 同一用户的其它设备不能凭 userID 冒充已接听设备加入通话。
 	ErrDeviceUnauthorized = errors.New("device is not authorized for this call")

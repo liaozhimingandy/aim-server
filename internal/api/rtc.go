@@ -294,6 +294,9 @@ func respondRTCError(c *gin.Context, err error) {
 		apiresp.GinError(c, servererrs.ErrRTCCallTerminated.WrapMsg("call already terminated"))
 	case errors.Is(err, rtc.ErrRTCDisabled):
 		apiresp.GinError(c, servererrs.ErrRTCDisabled.WrapMsg("rtc disabled or livekit not configured"))
+	case errors.Is(err, rtc.ErrRTCBadURL):
+		// 服务端配置错误（RTC_LIVEKITURL 不是 ws/wss），把真实原因带回客户端，避免只表现为“连接超时”。
+		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
 	case errors.Is(err, rtc.ErrInvalidArgs):
 		apiresp.GinError(c, servererrs.ErrRTCInvalidArgs.WrapMsg("invalid call arguments"))
 	case errors.Is(err, rtc.ErrDeviceUnauthorized):

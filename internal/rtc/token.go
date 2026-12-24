@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
+
+	"aim/aim-server/pkg/common/config"
 )
 
 // livekitVideoGrant 是 LiveKit token 的 video grant，只授予当前这一间房。
@@ -46,6 +49,11 @@ type JoinToken struct {
 func (s *Service) checkLiveKitReady() error {
 	if s.cfg.LiveKitAPIKey == "" || s.cfg.LiveKitAPISecret == "" || s.cfg.LiveKitURL == "" {
 		return ErrRTCDisabled
+	}
+	// 地址会被原样下发到客户端：配成 http://<内网IP>:<port> 这类地址时，客户端必然连不上，
+	// 现场只会看到“通话超时”。这里提前拒绝，让错误一眼可见。
+	if err := config.ValidateLiveKitClientURL(s.cfg.LiveKitURL); err != nil {
+		return fmt.Errorf("%w: %v", ErrRTCBadURL, err)
 	}
 	return nil
 }
