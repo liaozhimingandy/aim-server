@@ -76,8 +76,18 @@ func (o *ObjectStore) Delete(ctx context.Context, engine string, names []string)
 	return errs.Wrap(err)
 }
 
+// expiredAvatarGuard 把「正被用户/群头像引用」的对象排除在过期清理之外。
+// 头像走的是通用上传接口（group_name 为空），如果直接按天清理会把还在用的头像删掉，
+// 因此这里按 face_url 匹配：既支持存完整地址（.../object/<name>），也支持只存 name。
+const expiredAvatarGuard = ` and not exists (
+			select 1 from im_user u
+			where u.face_url <> '' and (u.face_url = im_object.name or u.face_url like '%/' || im_object.name))
+		and not exists (
+			select 1 from im_group g
+			where g.face_url <> '' and (g.face_url = im_object.name or g.face_url like '%/' || im_object.name))`
+
 func (o *ObjectStore) FindExpirationObject(ctx context.Context, engine string, expiration time.Time, needDelType []string, count int64) ([]*model.Object, error) {
-	sql := objectSelectSQL + ` where engine=$1 and create_time < $2 and group_name = any($3)`
+	sql := objectSelectSQL + ` where engine=$1 and create_time < $2 and group_name = any($3)` + expiredAvatarGuard
 	args := []any{engine, expiration, needDelType}
 	if count > 0 {
 		sql += ` limit $4`

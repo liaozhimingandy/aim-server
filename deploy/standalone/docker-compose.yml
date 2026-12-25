@@ -74,6 +74,15 @@ services:
       # 从而把内网 IP / 明文 http 写进消息（历史问题）。
       AIM_OBJECT_URL_PREFIX: ${AIM_OBJECT_URL_PREFIX:-}
 
+      # 定时清理与对象保留策略（由 entrypoint 渲染到 aim-crontask.yml）
+      # 聊天媒体默认保留 15 天，SDK 日志单独保留 28 天；被头像引用的对象不会被清理。
+      AIM_CRON_EXECUTE_TIME: '${AIM_CRON_EXECUTE_TIME:-0 2 * * *}'
+      AIM_CRON_RETAIN_CHAT_RECORDS: ${AIM_CRON_RETAIN_CHAT_RECORDS:-365}
+      AIM_CRON_FILE_EXPIRE_TIME: ${AIM_CRON_FILE_EXPIRE_TIME:-15}
+      AIM_CRON_SDKLOG_EXPIRE_TIME: ${AIM_CRON_SDKLOG_EXPIRE_TIME:-28}
+      AIM_CRON_DELETE_OBJECT_TYPES: '${AIM_CRON_DELETE_OBJECT_TYPES:-["msg-picture","msg-file","msg-voice","msg-video","msg-video-snapshot"]}'
+      AIM_CRON_SDKLOG_OBJECT_TYPES: '${AIM_CRON_SDKLOG_OBJECT_TYPES:-["sdklog"]}'
+
       # RTC / LiveKit（由 entrypoint 渲染到 aim-rtc.yml）
       RTC_ENABLE: ${RTC_ENABLE:-true}
       RTC_LIVEKITURL: ${RTC_LIVEKITURL:-}

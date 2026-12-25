@@ -138,8 +138,12 @@ func (c *cronServer) expireUserBans() {
 }
 
 func (c *cronServer) registerClearS3() error {
-	if c.config.CronTask.FileExpireTime <= 0 || len(c.config.CronTask.DeleteObjectType) == 0 {
-		log.ZInfo(c.ctx, "disable scheduled cleanup of s3", "fileExpireTime", c.config.CronTask.FileExpireTime, "deleteObjectType", c.config.CronTask.DeleteObjectType)
+	if len(cleanupPasses(c.config.CronTask)) == 0 {
+		log.ZInfo(c.ctx, "disable scheduled cleanup of s3",
+			"fileExpireTime", c.config.CronTask.FileExpireTime,
+			"deleteObjectType", c.config.CronTask.DeleteObjectType,
+			"sdklogExpireTime", c.config.CronTask.SdklogExpireTime,
+			"sdklogObjectType", c.config.CronTask.SdklogObjectType)
 		return nil
 	}
 	_, err := c.cron.AddFunc(c.config.CronTask.CronExecuteTime, c.clearS3)

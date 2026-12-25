@@ -216,6 +216,27 @@ docker compose up -d
 | 数据库连接失败 | `POSTGRES_HOST/PORT/SSL_MODE`，以及远程库是否允许该来源 IP |
 | Redis 连接失败 | `REDIS_ADDRESS` 是否误带 `redis://`，密码是否正确，DB 是否存在 |
 
+## 对象保留策略与定时清理
+
+保留天数属于部署期策略，全部由环境变量渲染进容器内的 `config/aim-crontask.yml`，改天数不需要重建镜像：
+
+| 环境变量 | 默认 | 作用 |
+|---|---|---|
+| `AIM_CRON_EXECUTE_TIME` | `0 2 * * *` | 清理任务 cron 表达式（每天 02:00） |
+| `AIM_CRON_FILE_EXPIRE_TIME` | `15` | 聊天媒体（图片/文件/语音/视频/视频封面）保留天数 |
+| `AIM_CRON_SDKLOG_EXPIRE_TIME` | `28` | SDK 日志对象保留天数（与聊天媒体分开） |
+| `AIM_CRON_RETAIN_CHAT_RECORDS` | `365` | 聊天记录保留天数（消息体，不是对象） |
+| `AIM_CRON_DELETE_OBJECT_TYPES` | `["msg-picture","msg-file","msg-voice","msg-video","msg-video-snapshot"]` | 参与媒体清理的分组 |
+| `AIM_CRON_SDKLOG_OBJECT_TYPES` | `["sdklog"]` | 参与日志清理的分组 |
+
+要点：
+
+- **表情包永不参与清理**：表情对象写在 `sticker/` 命名空间，元数据只落 `im_sticker_*`，不进 `im_object`，清理任务扫不到。
+- **头像受保护**：被 `im_user.face_url` / `im_group.face_url` 引用的对象会在 SQL 层被排除，即使它是通用上传（分组为空）也不会被按天删掉。
+- **空分组一起清理**：`im_object.group_name` 为空的早期对象（老客户端没传 `cause`）随媒体轮次一起过期，否则永远清不掉。
+- 对象到期后，历史消息里的媒体地址会 404，消息体本身仍保留到 `AIM_CRON_RETAIN_CHAT_RECORDS`。撤回/删除消息不会提前释放对象。
+- 同一物理对象按内容 md5 去重，引用计数归零才真正删除 S3 对象。
+
 ## 对象存储约束：桶与入口域名解绑
 
 一句话：**桶只跟项目，不跟域名。** 全项目固定一个桶 `aim`，只走 path-style；域名只到 Nginx 为止。

@@ -111,6 +111,21 @@ forcePathStyle: ${S3_FORCE_PATH_STYLE:-true}
 publicRead: ${S3_PUBLIC_READ:-false}
 EOF
 
+# 定时任务/对象保留策略：保留天数属于部署期策略，必须可用环境变量调整，
+# 不要在运行时改镜像内的配置文件（容器重建即失效）。
+cat > "$CONFIG_DIR/aim-crontask.yml" <<EOF
+cronExecuteTime: ${AIM_CRON_EXECUTE_TIME:-0 2 * * *}
+retainChatRecords: ${AIM_CRON_RETAIN_CHAT_RECORDS:-365}
+# 聊天媒体（图片/语音/视频/视频封面/文件）保留天数；到期后消息里的媒体地址会 404。
+fileExpireTime: ${AIM_CRON_FILE_EXPIRE_TIME:-15}
+# SDK 日志单独保留天数。
+sdklogExpireTime: ${AIM_CRON_SDKLOG_EXPIRE_TIME:-28}
+# group_name 为空的历史对象（早期客户端未传 cause）随聊天媒体一起清理；
+# 被 im_user/im_group 的 face_url 引用的头像对象会被服务端跳过。
+deleteObjectType: ${AIM_CRON_DELETE_OBJECT_TYPES:-["msg-picture","msg-file","msg-voice","msg-video","msg-video-snapshot"]}
+sdklogObjectType: ${AIM_CRON_SDKLOG_OBJECT_TYPES:-["sdklog"]}
+EOF
+
 # RTC / LiveKit：镜像内不写死 LiveKit 地址与密钥，统一通过 RTC_* 环境变量渲染。
 RTC_ENABLE=$(printf '%s' "${RTC_ENABLE:-true}" | tr '[:upper:]' '[:lower:]')
 case "$RTC_ENABLE" in

@@ -511,10 +511,16 @@ type Authn struct {
 }
 
 type CronTask struct {
-	CronExecuteTime   string   `mapstructure:"cronExecuteTime"`
-	RetainChatRecords int      `mapstructure:"retainChatRecords"`
-	FileExpireTime    int      `mapstructure:"fileExpireTime"`
-	DeleteObjectType  []string `mapstructure:"deleteObjectType"`
+	CronExecuteTime   string `mapstructure:"cronExecuteTime"`
+	RetainChatRecords int    `mapstructure:"retainChatRecords"`
+	// FileExpireTime 是聊天媒体对象（图片/语音/视频/视频封面/文件）的保留天数。
+	FileExpireTime int `mapstructure:"fileExpireTime"`
+	// DeleteObjectType 是参与 FileExpireTime 清理的对象分组。
+	DeleteObjectType []string `mapstructure:"deleteObjectType"`
+	// SdklogExpireTime 是 SDK 日志对象的保留天数，与聊天媒体分开配置。
+	SdklogExpireTime int `mapstructure:"sdklogExpireTime"`
+	// SdklogObjectType 是参与 SdklogExpireTime 清理的对象分组。
+	SdklogObjectType []string `mapstructure:"sdklogObjectType"`
 }
 
 type OfflinePushConfig struct {
