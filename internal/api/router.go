@@ -273,9 +273,20 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		qrGroup.GET("/list", qrAPI.GetInviteList)
 	}
 
+	// Sticker API 实例同时给健康检查复用：两者共享同一个 PostgreSQL 连接池与对象存储客户端，
+	// 不再额外建一套连接。
+	stickerAPI := NewStickerApi(ctx, config)
+
+	// 监控端点：GET 请求不校验 token，也不需要 operationID 头，供容器探针 / K8s / 外部监控直接调用。
+	// /healthz 只证明进程存活，/readyz 额外并行探测 PostgreSQL、Redis、对象存储。
+	{
+		healthAPI := newHealthAPI(stickerAPI, config)
+		r.GET("/healthz", healthAPI.Healthz)
+		r.GET("/readyz", healthAPI.Readyz)
+	}
+
 	// Sticker catalog, per-user sticker state and signed asset delivery.
 	{
-		stickerAPI := NewStickerApi(ctx, config)
 		stickerGroup := r.Group("/sticker")
 		stickerGroup.POST("/packs", stickerAPI.ListPacks)
 		stickerGroup.POST("/pack/detail", stickerAPI.PackDetail)

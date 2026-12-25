@@ -112,8 +112,12 @@ LABEL org.opencontainers.image.title="aim-server" \
       org.opencontainers.image.revision="${GIT_COMMIT}" \
       org.opencontainers.image.created="${BUILD_TIME}"
 
+# 健康检查走 API 自己的 /healthz（存活探针）：只证明 HTTP 服务还能处理请求，
+# 不查 PostgreSQL/Redis/对象存储，避免下游抖动把容器反复判死。
+# 依赖就绪状态由 /readyz 暴露给外部监控，不参与容器的自动重启判定。
+# start-period 覆盖容器内 13 个服务进程与 API 首次 Schema 同步的时间。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-  CMD nc -z 127.0.0.1 10002 || exit 1
+  CMD wget -q -O /dev/null --timeout=3 http://127.0.0.1:10002/healthz || exit 1
 
 # API 与 WebSocket Gateway
 EXPOSE 10002 10001
