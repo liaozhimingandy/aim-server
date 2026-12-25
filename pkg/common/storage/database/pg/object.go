@@ -86,11 +86,18 @@ const expiredAvatarGuard = ` and not exists (
 			select 1 from im_group g
 			where g.face_url <> '' and (g.face_url = im_object.name or g.face_url like '%/' || im_object.name))`
 
+// avatarObjectGroup 是头像对象的 group_name（服务端代理上传写入，见 internal/api/avatar.go）。
+//
+// 头像按分组永久保留：清理任务只按 deleteObjectType 选分组，avatar 本不在其中；
+// 这里再在 SQL 上硬排除一次，避免以后有人把 avatar 误配进清理列表、把线上头像批量删掉。
+const avatarObjectGroup = "avatar"
+
 func (o *ObjectStore) FindExpirationObject(ctx context.Context, engine string, expiration time.Time, needDelType []string, count int64) ([]*model.Object, error) {
-	sql := objectSelectSQL + ` where engine=$1 and create_time < $2 and group_name = any($3)` + expiredAvatarGuard
-	args := []any{engine, expiration, needDelType}
+	sql := objectSelectSQL + ` where engine=$1 and create_time < $2 and group_name = any($3)` + expiredAvatarGuard +
+		` and group_name <> $4`
+	args := []any{engine, expiration, needDelType, avatarObjectGroup}
 	if count > 0 {
-		sql += ` limit $4`
+		sql += ` limit $5`
 		args = append(args, count)
 	}
 	rs, err := o.db.conn(ctx).Query(ctx, sql, args...)

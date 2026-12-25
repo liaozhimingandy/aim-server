@@ -232,7 +232,8 @@ docker compose up -d
 要点：
 
 - **表情包永不参与清理**：表情对象写在 `sticker/` 命名空间，元数据只落 `im_sticker_*`，不进 `im_object`，清理任务扫不到。
-- **头像受保护**：被 `im_user.face_url` / `im_group.face_url` 引用的对象会在 SQL 层被排除，即使它是通用上传（分组为空）也不会被按天删掉。
+- **头像按分组永久保留**：头像走服务端代理上传 `POST /object/avatar_upload`，对象落在 `aim/avatar/<userID>/<日期>/`、`im_object.group_name = 'avatar'`。清理任务只处理 `deleteObjectType` 里列出的分组，`avatar` 不在其中，SQL 层还额外硬排除该分组，即使误配也删不掉。
+- **老头像仍受保护**：历史头像如果是通用上传（分组为空），仍由 `im_user.face_url` / `im_group.face_url` 的反查兜底排除，不会被按天清理。
 - **空分组一起清理**：`im_object.group_name` 为空的早期对象（老客户端没传 `cause`）随媒体轮次一起过期，否则永远清不掉。
 - 对象到期后，历史消息里的媒体地址会 404，消息体本身仍保留到 `AIM_CRON_RETAIN_CHAT_RECORDS`。撤回/删除消息不会提前释放对象。
 - 同一物理对象按内容 md5 去重，引用计数归零才真正删除 S3 对象。

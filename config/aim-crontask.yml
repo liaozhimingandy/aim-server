@@ -6,5 +6,6 @@ fileExpireTime: 15
 # SDK 日志对象单独保留，不与聊天媒体共用天数。
 sdklogExpireTime: 28
 # 聊天媒体分组；group_name 为空的历史对象（早期客户端未传 cause）也会一起清理。
+# 头像（group_name=avatar）不在此列，且 pg 层 SQL 硬排除，永久保留。
 deleteObjectType: ["msg-picture","msg-file", "msg-voice","msg-video","msg-video-snapshot"]
 sdklogObjectType: ["sdklog"]

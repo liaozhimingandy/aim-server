@@ -344,6 +344,11 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		objectGroup.POST("/access_url", t.AccessURL)
 		objectGroup.POST("/initiate_form_data", t.InitiateFormData)
 		objectGroup.POST("/complete_form_data", t.CompleteFormData)
+
+		// 头像独立分组（group_name=avatar）的服务端代理上传：体积小、要求一次请求拿到长期 URL，
+		// 并且不允许客户端指定对象 key。清理任务永远不处理 avatar 分组。
+		avatarAPI := NewAvatarApi(ctx, config)
+		objectGroup.POST("/avatar_upload", avatarAPI.Upload)
 		objectGroup.GET("/*name", t.ObjectRedirect)
 	}
 	// Message
