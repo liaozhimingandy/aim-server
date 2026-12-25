@@ -30,8 +30,35 @@ components/
 # Ignore tools and scripts
 .github/
 
+# 运行镜像只允许 Go 服务二进制 + config + entrypoint，其余运维/脚本工具一律不进构建上下文。
+# 注意：tools/check-free-memory、tools/check-component 是镜像内要执行的启动自检工具，
+# 不能整体忽略 tools/，只排除非运行期的子目录。
+tools/sticker-ops/
+
+# Python / Node 运维工具与虚拟环境（表情包批量入库脚本等），严禁进入镜像
+**/*.py
+**/*.pyc
+**/__pycache__/
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/*.egg-info/
+**/requirements*.txt
+**/Pipfile*
+**/poetry.lock
+**/pyproject.toml
+**/node_modules/
+**/package-lock.json
+**/yarn.lock
+
+# 本地编辑器 / 系统垃圾
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
 # Ignore CI-local build artifacts
 _ci_output/
 artifacts/
 coverage.out
-

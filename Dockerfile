@@ -89,6 +89,21 @@ COPY --from=builder /src/start-config.yml $SERVER_DIR/start-config.yml
 COPY deploy/standalone/entrypoint.sh /opt/aim/entrypoint.sh
 RUN chmod 0755 /opt/aim/entrypoint.sh
 
+# 运行镜像只允许「Go 服务二进制 + config + entrypoint」。
+# Python / Node / 虚拟环境等运维工具（例如 tools/sticker-ops 的批量入库脚本）
+# 只能在本机或 CI 里跑，一旦混进镜像就在这里让构建失败，避免镜像膨胀。
+RUN set -eu; \
+    bad="$(find / -xdev \( -name 'python' -o -name 'python3' -o -name 'pip' -o -name 'pip3' \
+        -o -name '*.py' -o -name '*.pyc' -o -name '*.whl' \
+        -o -name 'node' -o -name 'node_modules' \) -print -quit)"; \
+    if [ -n "$bad" ]; then \
+        echo "forbidden runtime artifact in image: $bad" >&2; \
+        echo "runtime image must contain only AIM Go binaries + config + entrypoint" >&2; \
+        exit 1; \
+    fi; \
+    echo "runtime image payload:"; \
+    du -sh /aim-server/_output/bin/platforms/*/* /aim-server/_output/bin/tools/*/* /aim-server/config 2>/dev/null || true
+
 ARG VERSION=dev
 ARG GIT_COMMIT=unknown
 ARG BUILD_TIME=unknown
