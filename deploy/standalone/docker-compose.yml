@@ -4,7 +4,7 @@ name: aim-server
 # 地址和凭证全部通过同目录下的 .env 注入，不在本文件里启动任何中间件。
 services:
   aim-server:
-    image: ${AIM_SERVER_IMAGE:-registry.cn-hangzhou.aliyuncs.com/liaozhiming/aim-server:27.0.0-beta}
+    image: ${AIM_SERVER_IMAGE:-registry.cn-hangzhou.aliyuncs.com/liaozhiming/aim-server:sha-5dc3f9}
     container_name: ${AIM_SERVER_CONTAINER_NAME:-prod-aim-server-api-01}
     restart: unless-stopped
     init: true
@@ -103,8 +103,13 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-6}
       LOG_JSON: ${LOG_JSON:-false}
 
-    ports:
-      - "10001-10002:10001-10002"
+    # 10001(ws)/10002(api) 是内部服务端口，唯一对外入口是 nginx 的 https 域名，
+    # 因此不向宿主机发布，只保留在 docker 网络内（nginx 用容器名访问）。
+    # 原因：
+    #   1) 发布到 0.0.0.0 时，端上会把 http://<内网IP>:10002 当成可用地址缓存下来，
+    #      离开局域网就 no route to host，且绕过了 nginx 的 TLS 与 Host 分流；
+    #   2) 改绑 127.0.0.1 会与本机 YunDetectService 占用的 127.0.0.1:10001 冲突。
+    # 需要在本机调试时用：docker exec -it prod-aim-server-api-01 sh（或 curl 127.0.0.1:10002 进容器内）。
 
     # 依赖服务与 AIM 在同一台宿主机时使用 host.docker.internal；
     # 在其他机器时，请把 .env 中的地址改成对应 IP/域名。
