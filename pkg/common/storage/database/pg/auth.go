@@ -466,6 +466,23 @@ func (s *AuthStore) ConsumeRefreshToken(ctx context.Context, tokenHash, rotatedT
 	return nil, ErrNotFound
 }
 
+// FindRefreshToken 读取任意状态的 Refresh Token 记录（用于重放宽限等审计判断）。
+func (s *AuthStore) FindRefreshToken(ctx context.Context, tokenHash string) (*model.RefreshToken, error) {
+	row := s.db.conn(ctx).QueryRow(ctx,
+		`select id, session_id, user_id, device_id, token_hash, issued_at, expires_at, used_at, rotated_to,
+		        revoked_at, revoke_reason
+		   from auth_refresh_token where token_hash = $1`, tokenHash)
+	v := &model.RefreshToken{}
+	if err := row.Scan(&v.ID, &v.SessionID, &v.UserID, &v.DeviceID, &v.TokenHash, &v.IssuedAt, &v.ExpiresAt,
+		&v.UsedAt, &v.RotatedTo, &v.RevokedAt, &v.RevokeReason); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, errs.Wrap(err)
+	}
+	return v, nil
+}
+
 // --------------------------------------------------------------- qr login ---
 
 const qrColumns = `qr_login_id, ticket, status, user_id, poll_secret_hash, device_id, device_type, device_name,

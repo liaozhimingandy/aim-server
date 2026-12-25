@@ -153,7 +153,11 @@ func (s *Service) Refresh(ctx context.Context, refreshToken, deviceID string) (*
 	rec, err := s.store.ConsumeRefreshToken(ctx, aimtoken.HashToken(refreshToken), aimtoken.HashToken(newRefresh))
 	switch {
 	case errors.Is(err, model.ErrRefreshTokenReused):
-		// 重放：说明令牌可能已泄露。撤销整个会话，强制重新登录。
+		// 客户端可能因为响应丢失、超时或进程被杀而用同一个 Refresh Token 重试。
+		if res := s.reissueWithinGrace(ctx, refreshToken, deviceID); res != nil {
+			return res, nil
+		}
+		// 真重放：说明令牌可能已泄露。撤销整个会话，强制重新登录。
 		if sid := s.sessionIDByTokenHash(ctx, refreshToken); sid != "" {
 			_ = s.revokeSessions(ctx, []string{sid}, "refresh token replay detected", nil)
 		}
@@ -227,6 +231,54 @@ func (s *Service) Refresh(ctx context.Context, refreshToken, deviceID string) (*
 		},
 		Platform: device.DeviceType,
 	}, nil
+}
+
+// refreshReuseGrace 是「已消费的 Refresh Token 被再次使用」的幂等宽限窗口。
+//
+// 移动端在响应丢失、请求超时或进程被杀时，会用同一个 Refresh Token 立即重试；
+// 严格的一次性语义会把这种重试判成重放并撤销整个会话，用户被迫重新登录。
+// 宽限窗口内且请求来自同一设备的重复使用按「重试」处理：按同一会话重新签发一对令牌，
+// 会话保持有效。超出窗口、设备不匹配或状态异常时仍按重放处理（撤销会话）。
+const refreshReuseGrace = 60 * time.Second
+
+// reissueWithinGrace 判断这次「已用过的 Refresh Token」是否属于客户端重试。
+// 满足条件时按同一会话重新签发令牌并返回结果；任何条件不满足都返回 nil，
+// 由调用方按真正的重放处理（撤销会话并返回 ErrRefreshReused）。
+func (s *Service) reissueWithinGrace(ctx context.Context, refreshToken, deviceID string) *LoginResult {
+	used, err := s.store.FindRefreshToken(ctx, aimtoken.HashToken(refreshToken))
+	if err != nil || used == nil || used.UsedAt == nil {
+		return nil
+	}
+	if used.DeviceID != deviceID {
+		return nil
+	}
+	age := s.now().Sub(*used.UsedAt)
+	if age < 0 || age > refreshReuseGrace {
+		return nil
+	}
+	session, err := s.store.TakeSession(ctx, used.SessionID)
+	if err != nil || session.Status != model.SessionStatusActive || session.RevokedAt != nil {
+		return nil
+	}
+	device, err := s.store.TakeDevice(ctx, used.DeviceID)
+	if err != nil || device.Status != model.DeviceStatusActive {
+		return nil
+	}
+	if err := s.checkAccount(ctx, used.UserID); err != nil {
+		return nil
+	}
+	log.ZWarn(ctx, "refresh token reused within grace window, reissuing tokens", nil,
+		"userID", used.UserID, "deviceID", used.DeviceID, "usedAgoMs", age.Milliseconds())
+	pair, err := s.mint(ctx, used.UserID, used.DeviceID, used.SessionID, s.platformIDForDevice(device))
+	if err != nil {
+		return nil
+	}
+	if err := s.store.MarkSessionRefreshed(ctx, used.SessionID, pair.RefreshExpiresAt); err != nil {
+		return nil
+	}
+	nickname, faceURL, _ := s.store.TakeUser(ctx, used.UserID)
+	pair.Nickname, pair.FaceURL = nickname, faceURL
+	return &LoginResult{TokenPair: *pair, Platform: device.DeviceType}
 }
 
 // sessionIDByTokenHash 在重放场景下反查会话（哈希表里仍留有已用记录）。

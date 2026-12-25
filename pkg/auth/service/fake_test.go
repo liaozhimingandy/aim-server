@@ -270,6 +270,17 @@ func (f *fakeStore) ConsumeRefreshToken(_ context.Context, tokenHash, rotatedTo 
 	return rec, nil
 }
 
+func (f *fakeStore) FindRefreshToken(_ context.Context, tokenHash string) (*model.RefreshToken, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rec, ok := f.refresh[tokenHash]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	cp := *rec
+	return &cp, nil
+}
+
 func (f *fakeStore) SessionIDByTokenHash(_ context.Context, hash string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -631,6 +642,9 @@ func TestRefreshRotatesAndDetectsReplay(t *testing.T) {
 	if refreshed.SessionID != login.SessionID {
 		t.Fatal("refresh must stay in the same session")
 	}
+	// 把旧 Token 的消费时间推到宽限窗口之外，模拟真正的重放（而不是客户端重试）。
+	oldUsed := time.Now().Add(-2 * refreshReuseGrace)
+	store.refresh[aimtoken.HashToken(login.RefreshToken)].UsedAt = &oldUsed
 	// 旧 Refresh Token 重放：必须被拒，并且整个会话被撤销。
 	if _, err := svc.Refresh(context.Background(), login.RefreshToken, login.DeviceID); !errors.Is(err, ErrRefreshReused) {
 		t.Fatalf("replay err = %v, want ErrRefreshReused", err)
@@ -645,6 +659,43 @@ func TestRefreshRotatesAndDetectsReplay(t *testing.T) {
 	// 新 Refresh Token 也被撤销后不能再刷新。
 	if _, err := svc.Refresh(context.Background(), refreshed.RefreshToken, login.DeviceID); err == nil {
 		t.Fatal("refresh after revocation must fail")
+	}
+}
+
+func TestRefreshReissuesWithinGraceWindowForSameDevice(t *testing.T) {
+	svc, store, rev, _, _ := newTestService(t, &stubLogto{sub: "logto-sub-1"})
+	login, err := svc.ExchangeLogto(context.Background(), "t", mobileInput("device-abcdefgh"))
+	if err != nil {
+		t.Fatalf("exchange: %v", err)
+	}
+	// 第一次刷新成功，但客户端侧"响应丢失"，于是用同一个 Refresh Token 重试。
+	first, err := svc.Refresh(context.Background(), login.RefreshToken, login.DeviceID)
+	if err != nil {
+		t.Fatalf("first refresh: %v", err)
+	}
+	second, err := svc.Refresh(context.Background(), login.RefreshToken, login.DeviceID)
+	if err != nil {
+		t.Fatalf("grace reissue must succeed, got %v", err)
+	}
+	if second.SessionID != login.SessionID || second.DeviceID != login.DeviceID {
+		t.Fatalf("reissue must stay in the same session/device, got %+v", second)
+	}
+	if second.RefreshToken == first.RefreshToken || second.AccessToken == "" {
+		t.Fatal("reissue must mint a fresh token pair")
+	}
+	if rev.ids[login.SessionID] {
+		t.Fatal("grace reissue must not revoke the session")
+	}
+	sess, err := store.TakeSession(context.Background(), login.SessionID)
+	if err != nil || sess.Status != model.SessionStatusActive {
+		t.Fatalf("session = %+v, %v, want active", sess, err)
+	}
+	// 同一已用 Token 从另一台设备使用，仍然判定为重放并撤销会话。
+	if _, err := svc.Refresh(context.Background(), login.RefreshToken, "other-device-0001"); !errors.Is(err, ErrRefreshReused) {
+		t.Fatalf("cross-device replay err = %v, want ErrRefreshReused", err)
+	}
+	if !rev.ids[login.SessionID] {
+		t.Fatal("cross-device replay must revoke the session")
 	}
 }
 

@@ -65,6 +65,7 @@ type Store interface {
 
 	CreateRefreshToken(ctx context.Context, v *model.RefreshToken) error
 	ConsumeRefreshToken(ctx context.Context, tokenHash, rotatedTo string) (*model.RefreshToken, error)
+	FindRefreshToken(ctx context.Context, tokenHash string) (*model.RefreshToken, error)
 
 	CreateQRLogin(ctx context.Context, v *model.QRLogin) error
 	TakeQRLogin(ctx context.Context, qrLoginID string) (*model.QRLogin, error)
