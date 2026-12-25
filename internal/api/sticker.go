@@ -121,15 +121,18 @@ func (s *StickerApi) syncCatalog(ctx context.Context) error {
 		if p.Status != "published" {
 			continue
 		}
+		createdAt, updatedAt := manifestTime(p.CreatedAt), manifestTime(p.UpdatedAt)
+		// created_at 只在首次插入时写入：市场「最新」排序依赖上架时间，不能被每次启动同步刷成 now()。
 		_, err := tx.Exec(ctx, `insert into im_sticker_pack
 (pack_id,name,description,category,cover,version,author,source_url,license,attribution,license_notes,commercial_use,modification_allowed,redistribution_allowed,status,download_size,sticker_count,created_at,updated_at)
-values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now(),now())
+values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 on conflict (pack_id) do update set name=excluded.name,description=excluded.description,category=excluded.category,cover=excluded.cover,
 version=excluded.version,author=excluded.author,source_url=excluded.source_url,license=excluded.license,attribution=excluded.attribution,
 license_notes=excluded.license_notes,commercial_use=excluded.commercial_use,modification_allowed=excluded.modification_allowed,
-redistribution_allowed=excluded.redistribution_allowed,status=excluded.status,download_size=excluded.download_size,sticker_count=excluded.sticker_count,updated_at=now()`,
+redistribution_allowed=excluded.redistribution_allowed,status=excluded.status,download_size=excluded.download_size,sticker_count=excluded.sticker_count,updated_at=excluded.updated_at`,
 			p.PackID, p.Name, p.Description, p.Category, p.Cover, p.Version, p.Author, p.SourceURL, p.License, p.Attribution,
-			p.LicenseNotes, p.CommercialUse, p.ModificationAllowed, p.RedistributionAllowed, p.Status, p.DownloadSize, p.StickerCount)
+			p.LicenseNotes, p.CommercialUse, p.ModificationAllowed, p.RedistributionAllowed, p.Status, p.DownloadSize, p.StickerCount,
+			createdAt, updatedAt)
 		if err != nil {
 			return err
 		}
@@ -148,6 +151,99 @@ height=excluded.height,frame_count=excluded.frame_count,duration_ms=excluded.dur
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// manifestTime 解析内嵌清单里的 RFC3339 时间；缺失或格式非法时回退到当前时间，
+// 保证目录同步不会因为清单时间字段缺失而失败。
+func manifestTime(raw string) time.Time {
+	if t, err := time.Parse(time.RFC3339, strings.TrimSpace(raw)); err == nil {
+		return t.UTC()
+	}
+	return time.Now().UTC()
+}
+
+// --- 表情市场查询（分类 / 搜索 / 推荐·热门·最新 / 分页）------------------------------
+
+// stickerMarketQuery 是市场列表的规范化查询条件。
+type stickerMarketQuery struct {
+	Category string
+	Keyword  string
+	Sort     string
+	Page     int
+	PageSize int
+}
+
+// stickerCategoryDTO 供客户端渲染分类导航与数量。
+type stickerCategoryDTO struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
+const (
+	stickerDefaultPageSize = 20
+	stickerMaxPageSize     = 50
+)
+
+// normalizeStickerMarketQuery 收敛外部输入：排序只允许 推荐/热门/最新，分页做上下限保护。
+func normalizeStickerMarketQuery(category, keyword, sort string, page, pageSize int) stickerMarketQuery {
+	q := stickerMarketQuery{
+		Category: strings.TrimSpace(category),
+		Keyword:  strings.TrimSpace(keyword),
+		Sort:     strings.ToLower(strings.TrimSpace(sort)),
+		Page:     page,
+		PageSize: pageSize,
+	}
+	switch q.Sort {
+	case "hot", "new", "recommend":
+	default:
+		q.Sort = "recommend"
+	}
+	if q.Page < 1 {
+		q.Page = 1
+	}
+	if q.PageSize <= 0 {
+		q.PageSize = stickerDefaultPageSize
+	}
+	if q.PageSize > stickerMaxPageSize {
+		q.PageSize = stickerMaxPageSize
+	}
+	return q
+}
+
+// stickerMarketOrder 只返回白名单里的排序片段，绝不把外部输入拼进 SQL。
+func stickerMarketOrder(sort string) string {
+	switch sort {
+	case "hot":
+		return "download_count desc, pack_id asc"
+	case "new":
+		return "created_at desc, pack_id asc"
+	default:
+		return "featured desc, sort_weight desc, download_count desc, pack_id asc"
+	}
+}
+
+// escapeLike 转义 LIKE 元字符，避免用户输入的 % / _ 变成通配符。
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, "%", `\%`)
+	return strings.ReplaceAll(s, "_", `\_`)
+}
+
+// stickerMarketWhere 生成 where 子句与占位参数（$1..$n 由调用方继续拼接）。
+func stickerMarketWhere(q stickerMarketQuery) (string, []any) {
+	parts := []string{"status = 'published'"}
+	args := make([]any, 0, 3)
+	if q.Category != "" {
+		args = append(args, q.Category)
+		parts = append(parts, fmt.Sprintf("category = $%d", len(args)))
+	}
+	if q.Keyword != "" {
+		args = append(args, "%"+escapeLike(q.Keyword)+"%")
+		n := len(args)
+		parts = append(parts, fmt.Sprintf(
+			"(name ilike $%d or description ilike $%d or author ilike $%d or pack_id ilike $%d)", n, n, n, n))
+	}
+	return "where " + strings.Join(parts, " and "), args
 }
 
 // --- 对象存储直链 ---------------------------------------------------------
@@ -310,28 +406,32 @@ func catalogAssetDTO(p stickerlibrary.Pack, st stickerlibrary.StickerAsset) stic
 }
 
 type packDTO struct {
-	PackID                string            `json:"packID"`
-	Name                  string            `json:"name"`
-	Description           string            `json:"description"`
-	Category              string            `json:"category"`
-	CoverAssetID          string            `json:"coverAssetID"`
-	Cover                 string            `json:"cover"`
-	Version               int               `json:"version"`
-	Author                string            `json:"author"`
-	SourceURL             string            `json:"sourceURL"`
-	License               string            `json:"license"`
-	Attribution           string            `json:"attribution"`
-	LicenseNotes          string            `json:"licenseNotes,omitempty"`
-	CommercialUse         bool              `json:"commercialUse"`
-	ModificationAllowed   bool              `json:"modificationAllowed"`
-	RedistributionAllowed bool              `json:"redistributionAllowed"`
-	DownloadSize          int64             `json:"downloadSize"`
-	StickerCount          int               `json:"stickerCount"`
-	CreatedAt             string            `json:"createdAt"`
-	UpdatedAt             string            `json:"updatedAt"`
-	Installed             bool              `json:"installed"`
-	SortOrder             int               `json:"sortOrder"`
-	Stickers              []stickerAssetDTO `json:"stickers,omitempty"`
+	PackID                string `json:"packID"`
+	Name                  string `json:"name"`
+	Description           string `json:"description"`
+	Category              string `json:"category"`
+	CoverAssetID          string `json:"coverAssetID"`
+	Cover                 string `json:"cover"`
+	Version               int    `json:"version"`
+	Author                string `json:"author"`
+	SourceURL             string `json:"sourceURL"`
+	License               string `json:"license"`
+	Attribution           string `json:"attribution"`
+	LicenseNotes          string `json:"licenseNotes,omitempty"`
+	CommercialUse         bool   `json:"commercialUse"`
+	ModificationAllowed   bool   `json:"modificationAllowed"`
+	RedistributionAllowed bool   `json:"redistributionAllowed"`
+	DownloadSize          int64  `json:"downloadSize"`
+	StickerCount          int    `json:"stickerCount"`
+	CreatedAt             string `json:"createdAt"`
+	UpdatedAt             string `json:"updatedAt"`
+	Installed             bool   `json:"installed"`
+	SortOrder             int    `json:"sortOrder"`
+	// 市场运营字段（来自 im_sticker_pack，详情/列表都会带）
+	Featured      bool              `json:"featured"`
+	DownloadCount int64             `json:"downloadCount"`
+	InstalledAt   string            `json:"installedAt,omitempty"`
+	Stickers      []stickerAssetDTO `json:"stickers,omitempty"`
 }
 
 func toPackDTO(p stickerlibrary.Pack, installed bool, sort int, withStickers bool) packDTO {
@@ -374,42 +474,100 @@ func (s *StickerApi) installedMap(ctx context.Context, uid string) map[string]in
 	return out
 }
 
-// ListPacks returns the published official catalog with this user's installation state.
+// ListPacks 返回表情市场目录：支持分类、关键词搜索、推荐/热门/最新排序与服务端分页。
+//
+// 目录元数据以数据库为准（推荐位、下载量、上架时间都在 im_sticker_pack 里），
+// 表情内容仍从内嵌清单取，保证返回的 assetID 与对象存储中的对象一致。
 func (s *StickerApi) ListPacks(c *gin.Context) {
-	summaries, err := stickerlibrary.List()
-	if err != nil {
-		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
+	if !s.ready(c) {
 		return
 	}
 	var req struct {
 		Category string `json:"category"`
+		Keyword  string `json:"keyword"`
+		Sort     string `json:"sort"`
+		Page     int    `json:"page"`
+		PageSize int    `json:"pageSize"`
 	}
 	_ = bindOptionalJSON(c, &req)
-	if !s.ready(c) {
+	q := normalizeStickerMarketQuery(req.Category, req.Keyword, req.Sort, req.Page, req.PageSize)
+	ctx := c.Request.Context()
+	where, args := stickerMarketWhere(q)
+
+	var total int
+	if err := s.db.Pool.QueryRow(ctx, "select count(*) from im_sticker_pack "+where, args...).Scan(&total); err != nil {
+		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
 		return
 	}
-	installed := s.installedMap(c.Request.Context(), userID(c))
-	packs := make([]packDTO, 0, len(summaries))
-	categories := make([]string, 0, 8)
-	seen := map[string]bool{}
-	for _, sm := range summaries {
-		p, ok := stickerlibrary.GetPack(sm.PackID)
+
+	query := fmt.Sprintf(`select pack_id, featured, sort_weight, download_count, created_at, updated_at
+  from im_sticker_pack %s
+ order by %s
+ limit $%d offset $%d`, where, stickerMarketOrder(q.Sort), len(args)+1, len(args)+2)
+	rows, err := s.db.Pool.Query(ctx, query, append(args, q.PageSize, (q.Page-1)*q.PageSize)...)
+	if err != nil {
+		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
+		return
+	}
+	defer rows.Close()
+
+	installed := s.installedMap(ctx, userID(c))
+	packs := make([]packDTO, 0, q.PageSize)
+	for rows.Next() {
+		var id string
+		var featured bool
+		var weight int
+		var downloads int64
+		var createdAt, updatedAt time.Time
+		if err := rows.Scan(&id, &featured, &weight, &downloads, &createdAt, &updatedAt); err != nil {
+			continue
+		}
+		p, ok := stickerlibrary.GetPack(id)
 		if !ok {
 			continue
 		}
-		if req.Category != "" && p.Category != req.Category {
-			continue
-		}
-		order, ok := installed[p.PackID]
-		dto := toPackDTO(p, ok, order, false)
-		dto.CoverAssetID = sm.CoverAssetID
+		order, ins := installed[id]
+		dto := toPackDTO(p, ins, order, false)
+		dto.Featured = featured
+		dto.DownloadCount = downloads
+		dto.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+		dto.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 		packs = append(packs, dto)
-		if !seen[p.Category] {
-			seen[p.Category] = true
-			categories = append(categories, p.Category)
+	}
+
+	categories, counts := s.marketCategories(ctx)
+	apiresp.GinSuccess(c, gin.H{
+		"packs":          packs,
+		"categories":     categories,
+		"categoryCounts": counts,
+		"total":          total,
+		"page":           q.Page,
+		"pageSize":       q.PageSize,
+		"hasMore":        q.Page*q.PageSize < total,
+	})
+}
+
+// marketCategories 汇总已发布表情包的分类，供客户端渲染分类导航，避免各端各写一份分类表。
+func (s *StickerApi) marketCategories(ctx context.Context) ([]string, []stickerCategoryDTO) {
+	rows, err := s.db.Pool.Query(ctx,
+		`select category, count(*) from im_sticker_pack
+		  where status = 'published' and category <> ''
+		  group by category order by count(*) desc, category asc`)
+	if err != nil {
+		return []string{}, []stickerCategoryDTO{}
+	}
+	defer rows.Close()
+	names := make([]string, 0, 8)
+	counts := make([]stickerCategoryDTO, 0, 8)
+	for rows.Next() {
+		var key string
+		var n int
+		if rows.Scan(&key, &n) == nil {
+			names = append(names, key)
+			counts = append(counts, stickerCategoryDTO{Key: key, Count: n})
 		}
 	}
-	apiresp.GinSuccess(c, gin.H{"packs": packs, "categories": categories})
+	return names, counts
 }
 
 func (s *StickerApi) PackDetail(c *gin.Context) {
@@ -430,7 +588,33 @@ func (s *StickerApi) PackDetail(c *gin.Context) {
 	}
 	installed := s.installedMap(c.Request.Context(), userID(c))
 	order, ins := installed[p.PackID]
-	apiresp.GinSuccess(c, gin.H{"pack": toPackDTO(p, ins, order, true)})
+	dto := toPackDTO(p, ins, order, true)
+	// 市场运营字段以数据库为准（清单只描述内容，不描述推荐位与热度）。
+	var (
+		featured  bool
+		downloads int64
+		createdAt time.Time
+		updatedAt time.Time
+	)
+	if err := s.db.Pool.QueryRow(c.Request.Context(),
+		`select featured, download_count, created_at, updated_at from im_sticker_pack where pack_id=$1`, p.PackID).
+		Scan(&featured, &downloads, &createdAt, &updatedAt); err != nil {
+		log.ZWarn(c, "sticker pack market fields query failed", err, "packID", p.PackID)
+	} else {
+		dto.Featured = featured
+		dto.DownloadCount = downloads
+		dto.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+		dto.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+	}
+	if ins {
+		var installedAt time.Time
+		if err := s.db.Pool.QueryRow(c.Request.Context(),
+			`select created_at from im_sticker_user_pack where user_id=$1 and pack_id=$2`,
+			userID(c), p.PackID).Scan(&installedAt); err == nil {
+			dto.InstalledAt = installedAt.UTC().Format(time.RFC3339)
+		}
+	}
+	apiresp.GinSuccess(c, gin.H{"pack": dto})
 }
 
 func (s *StickerApi) Updates(c *gin.Context) {
@@ -462,7 +646,7 @@ func (s *StickerApi) UserPacks(c *gin.Context) {
 		return
 	}
 	rows, err := s.db.Pool.Query(c.Request.Context(),
-		`select pack_id from im_sticker_user_pack where user_id=$1 order by sort_order asc, created_at asc`, uid)
+		`select pack_id, created_at from im_sticker_user_pack where user_id=$1 order by sort_order asc, created_at asc`, uid)
 	if err != nil {
 		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
 		return
@@ -472,11 +656,14 @@ func (s *StickerApi) UserPacks(c *gin.Context) {
 	idx := 0
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) != nil {
+		var installedAt time.Time
+		if rows.Scan(&id, &installedAt) != nil {
 			continue
 		}
 		if p, ok := stickerlibrary.GetPack(id); ok {
-			packs = append(packs, toPackDTO(p, true, idx, true))
+			dto := toPackDTO(p, true, idx, true)
+			dto.InstalledAt = installedAt.UTC().Format(time.RFC3339)
+			packs = append(packs, dto)
 			idx++
 		}
 	}
@@ -505,13 +692,20 @@ func (s *StickerApi) AddPack(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	_, err := s.db.Pool.Exec(ctx, `insert into im_sticker_user_pack(user_id, pack_id, sort_order)
+	tag, err := s.db.Pool.Exec(ctx, `insert into im_sticker_user_pack(user_id, pack_id, sort_order)
 values ($1::varchar, $2::varchar, (select coalesce(max(sort_order),-1)+1 from im_sticker_user_pack where user_id = $1::varchar))
 on conflict (user_id,pack_id) do nothing`, uid, req.PackID)
 	if err != nil {
 		log.ZError(c, "sticker add pack failed", err)
 		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
 		return
+	}
+	// 只有「首次安装」才累加下载量：重复安装（幂等调用）不刷热度。
+	if tag.RowsAffected() > 0 {
+		if _, derr := s.db.Pool.Exec(ctx,
+			`update im_sticker_pack set download_count = download_count + 1 where pack_id = $1`, req.PackID); derr != nil {
+			log.ZWarn(ctx, "sticker download count bump failed", derr, "packID", req.PackID)
+		}
 	}
 	p, _ := stickerlibrary.GetPack(req.PackID)
 	apiresp.GinSuccess(c, gin.H{"packID": req.PackID, "installed": true, "pack": toPackDTO(p, true, 0, true)})
