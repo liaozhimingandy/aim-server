@@ -1,18 +1,14 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,13 +27,12 @@ import (
 )
 
 // StickerApi exposes the official catalog and per-user sticker state.
-// Metadata and official artwork come from the embedded, license-audited manifest;
-// user tables only store user_id-scoped installation/favorite/recent records.
+// 表情包二进制只存在于对象存储（RustFS/S3）；API 只负责目录元数据、用户状态和签名直链，
+// 不再内嵌图片、也不再从本地文件系统读取任何表情资源。
 type StickerApi struct {
 	db     *pg.DB
 	secret []byte
-	// objects 是表情包二进制的唯一真实来源（RustFS）。为 nil 时退回「二进制内嵌 + API 直发」的
-	// 旧路径，保证对象存储不可用时表情面板仍然可用（只是没有文件域名直链）。
+	// objects 是表情包二进制的唯一真实来源（RustFS）。
 	objects *stickerstore.Store
 
 	// urlCache 缓存「assetID -> 已签好名的文件域名 URL」，避免表情面板一次打开就打上百次签名。
@@ -49,8 +44,6 @@ type stickerURLCacheEntry struct {
 	url         string
 	expiresAtMs int64
 }
-
-const stickerURLTTL = 15 * time.Minute
 
 type stickerAssetDTO struct {
 	AssetID    string `json:"assetID"`
@@ -142,12 +135,12 @@ redistribution_allowed=excluded.redistribution_allowed,status=excluded.status,do
 		}
 		for i, st := range p.Stickers {
 			_, err := tx.Exec(ctx, `insert into im_sticker_sticker
-(asset_id,pack_id,sticker_id,alt_text,format,file_path,thumbnail_path,sha256,size_bytes,width,height,frame_count,duration_ms,sort_order)
-values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-on conflict (asset_id) do update set alt_text=excluded.alt_text,format=excluded.format,file_path=excluded.file_path,
-thumbnail_path=excluded.thumbnail_path,sha256=excluded.sha256,size_bytes=excluded.size_bytes,width=excluded.width,
+(asset_id,pack_id,sticker_id,alt_text,format,sha256,size_bytes,width,height,frame_count,duration_ms,sort_order)
+values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+on conflict (asset_id) do update set alt_text=excluded.alt_text,format=excluded.format,
+sha256=excluded.sha256,size_bytes=excluded.size_bytes,width=excluded.width,
 height=excluded.height,frame_count=excluded.frame_count,duration_ms=excluded.duration_ms,sort_order=excluded.sort_order`,
-				st.AssetID, p.PackID, st.StickerID, st.AltText, st.Format, st.File, st.Thumbnail, st.SHA256, st.Size,
+				st.AssetID, p.PackID, st.StickerID, st.AltText, st.Format, st.SHA256, st.Size,
 				st.Width, st.Height, st.FrameCount, st.DurationMS, i)
 			if err != nil {
 				return err
@@ -157,49 +150,37 @@ height=excluded.height,frame_count=excluded.frame_count,duration_ms=excluded.dur
 	return tx.Commit(ctx)
 }
 
-// --- signing and file serving ---
-
-func (s *StickerApi) sign(path string, exp int64) string {
-	mac := hmac.New(sha256.New, s.secret)
-	_, _ = mac.Write([]byte(path))
-	_, _ = mac.Write([]byte("\n"))
-	_, _ = mac.Write([]byte(strconv.FormatInt(exp, 10)))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-func (s *StickerApi) signedURL(c *gin.Context, path string) string {
-	exp := time.Now().Add(stickerURLTTL).Unix()
-	q := url.Values{}
-	q.Set("exp", strconv.FormatInt(exp, 10))
-	q.Set("sig", s.sign(path, exp))
-	return "/sticker/file/" + strings.TrimPrefix(path, "/") + "?" + q.Encode()
-}
+// --- 对象存储直链 ---------------------------------------------------------
 
 func (s *StickerApi) fileURLForAsset(c *gin.Context, assetID string, thumbnail bool) (string, time.Duration, error) {
 	cacheKey := assetID + "|" + strconv.FormatBool(thumbnail)
 	if u, exp, ok := s.cachedURL(cacheKey); ok {
 		return u, time.Until(time.UnixMilli(exp)), nil
 	}
-	// 1) 官方表情包：对象已迁移 -> 文件域名直链（长缓存）；未迁移 -> 二进制内嵌 + 短期签名（兼容旧数据）。
-	if _, st, pth, ok := stickerlibrary.LookupAsset(assetID, thumbnail); ok {
-		if s.objects != nil && s.db != nil {
-			var key, thumbKey string
-			err := s.db.Pool.QueryRow(c.Request.Context(),
-				`select coalesce(object_key,''), coalesce(thumbnail_object_key,'') from im_sticker_sticker where asset_id=$1`,
-				st.AssetID).Scan(&key, &thumbKey)
-			if err == nil {
-				if thumbnail {
-					key = thumbKey
-				}
-				if key != "" {
-					if u, perr := s.objects.Presign(c.Request.Context(), key, stickerstore.OfficialURLTTL); perr == nil {
-						s.rememberURL(cacheKey, u, stickerstore.OfficialURLTTL)
-						return u, stickerstore.OfficialURLTTL, nil
-					}
-				}
-			}
+	// 1) 官方表情包：二进制只在对象存储里，按 asset_id 取 object_key 签直链。
+	if _, st, _, ok := stickerlibrary.LookupAsset(assetID, thumbnail); ok {
+		if s.objects == nil || s.db == nil {
+			return "", 0, errors.New("sticker object storage unavailable")
 		}
-		return s.signedURL(c, pth), stickerURLTTL, nil
+		var key, thumbKey string
+		if err := s.db.Pool.QueryRow(c.Request.Context(),
+			`select coalesce(object_key,''), coalesce(thumbnail_object_key,'') from im_sticker_sticker where asset_id=$1`,
+			st.AssetID).Scan(&key, &thumbKey); err != nil {
+			return "", 0, err
+		}
+		if thumbnail && thumbKey != "" {
+			key = thumbKey
+		}
+		if key == "" {
+			// 目录里有、对象存储里没有：让错误显式暴露，而不是退回本地/内嵌资源。
+			return "", 0, fmt.Errorf("sticker object missing for %s", st.AssetID)
+		}
+		u, perr := s.objects.Presign(c.Request.Context(), key, stickerstore.OfficialURLTTL)
+		if perr != nil {
+			return "", 0, perr
+		}
+		s.rememberURL(cacheKey, u, stickerstore.OfficialURLTTL)
+		return u, stickerstore.OfficialURLTTL, nil
 	}
 
 	// 2) 用户自定义表情：对象在用户自己的 sticker 前缀下，签名短期有效。
@@ -217,7 +198,7 @@ func (s *StickerApi) fileURLForAsset(c *gin.Context, assetID string, thumbnail b
 		}
 	}
 	// 老数据：url 指向聊天图片对象，仍然可用（只是不带表情包专属缓存策略）。
-	return legacyURL, stickerURLTTL, nil
+	return legacyURL, stickerstore.CustomURLTTL, nil
 }
 
 func (s *StickerApi) cachedURL(key string) (string, int64, bool) {
@@ -258,57 +239,24 @@ func (s *StickerApi) assetCacheKey(c *gin.Context, assetID string) string {
 	return sha
 }
 
-// File serves a signed official catalog asset. Range requests are supported by ServeContent.
+// File 处理历史相对路径链接（/sticker/file/<pack>/<name>）：只做 302 跳转到对象存储直链。
 //
-// 迁移完成后这条路由只做「302 到文件域名」，二进制不再经过 API；对象尚未迁移的资产仍然由
-// 内嵌资源直接返回，保证旧客户端（相对 URL）在迁移期间不断图。
+// 表情包图片已全部迁到对象存储，二进制不再内嵌、服务器上也不再保留图片文件，
+// 因此这里没有任何本地/内嵌回退：对象缺失就返回 410，便于尽早暴露部署问题。
 func (s *StickerApi) File(c *gin.Context) {
 	path := strings.TrimPrefix(c.Param("path"), "/")
-	pack, sticker, ok := stickerlibrary.LookupByFile(path)
-	if !ok {
-		c.String(http.StatusNotFound, "sticker asset not found")
-		return
-	}
-	exp, err1 := strconv.ParseInt(c.Query("exp"), 10, 64)
-	sig := c.Query("sig")
-	if err1 != nil || time.Now().Unix() > exp || !hmac.Equal([]byte(sig), []byte(s.sign(path, exp))) {
-		c.String(http.StatusForbidden, "sticker asset link expired or invalid")
-		return
-	}
-	// 已迁移到对象存储：302 到文件域名（Nginx -> RustFS），API 不再承受表情包流量。
-	if s.objects != nil && s.db != nil {
+	if _, sticker, ok := stickerlibrary.LookupByFile(path); ok && s.objects != nil && s.db != nil {
 		var key string
 		if err := s.db.Pool.QueryRow(c.Request.Context(),
-			`select coalesce(object_key,'') from im_sticker_sticker where asset_id=$1 and (thumbnail_path=$2 or file_path=$2)`,
-			sticker.AssetID, path).Scan(&key); err == nil && key != "" {
+			`select coalesce(nullif(thumbnail_object_key,''), nullif(object_key,''), '') from im_sticker_sticker where asset_id=$1`,
+			sticker.AssetID).Scan(&key); err == nil && key != "" {
 			if u, perr := s.objects.Presign(c.Request.Context(), key, stickerstore.OfficialURLTTL); perr == nil {
 				c.Redirect(http.StatusFound, u)
 				return
 			}
 		}
 	}
-	body, err := stickerlibrary.ReadFile(path)
-	if err != nil {
-		c.String(http.StatusNotFound, "sticker asset not found")
-		return
-	}
-	contentType := mime.TypeByExtension(filepath.Ext(path))
-	if contentType == "" {
-		switch sticker.Format {
-		case "gif":
-			contentType = "image/gif"
-		case "webp", "webp_animated":
-			contentType = "image/webp"
-		default:
-			contentType = "image/png"
-		}
-	}
-	c.Header("Content-Type", contentType)
-	c.Header("Cache-Control", "private, max-age=86400")
-	c.Header("ETag", `"`+sticker.SHA256+`"`)
-	c.Header("X-AIM-Sticker-Pack", pack.PackID)
-	c.Header("X-AIM-Sticker-SHA256", sticker.SHA256)
-	http.ServeContent(c.Writer, c.Request, filepath.Base(path), time.Time{}, bytes.NewReader(body))
+	c.String(http.StatusGone, "sticker artwork moved to object storage")
 }
 
 // AssetURL resolves a stable sticker asset ID to a short-lived accessible URL.

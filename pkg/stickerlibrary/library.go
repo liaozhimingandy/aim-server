@@ -1,18 +1,22 @@
-// Package stickerlibrary embeds AIM's official sticker catalog and artwork.
+// Package stickerlibrary embeds AIM's official sticker catalog metadata.
+//
+// 表情包图片本身不再随二进制发布：全部资源存放在对象存储（RustFS/S3），
+// 由 im_sticker_sticker.object_key / thumbnail_object_key 指向，API 只返回签名直链。
+// 这里内嵌的 manifest.json 仅作目录元数据（包名、尺寸、sha256、相对文件名），
+// 用于启动时同步目录、以及旧链接 /sticker/file/<path> 到 asset_id 的映射。
+//
 // Artwork is original procedural work by AIM Sticker Studio and licensed CC BY 4.0.
 package stickerlibrary
 
 import (
 	"embed"
 	"encoding/json"
-	"fmt"
-	"io/fs"
 	"sort"
 	"strings"
 	"sync"
 )
 
-//go:embed assets/manifest.json assets/*/*
+//go:embed assets/manifest.json
 var assetsFS embed.FS
 
 type StickerAsset struct {
@@ -88,7 +92,6 @@ var (
 	loadErr  error
 	packs    map[string]Pack
 	assets   map[string]assetRef
-	files    map[string]struct{}
 )
 
 type assetRef struct {
@@ -112,19 +115,15 @@ func load() {
 		manifest = &m
 		packs = make(map[string]Pack, len(m.Packs))
 		assets = make(map[string]assetRef)
-		files = make(map[string]struct{})
 		for _, p := range m.Packs {
 			if p.Status != "published" {
 				continue
 			}
 			packs[p.PackID] = p
-			files[p.Cover] = struct{}{}
 			for _, s := range p.Stickers {
 				s.Animated = strings.Contains(s.Format, "animated") || s.Format == "gif"
 				ref := assetRef{Pack: p, Sticker: s}
 				assets[s.AssetID] = ref
-				files[s.File] = struct{}{}
-				files[s.Thumbnail] = struct{}{}
 				if s.Animated {
 					assets[s.AssetID+"_thumb"] = assetRef{Pack: p, Sticker: s, IsThumbnail: true}
 				}
@@ -194,6 +193,7 @@ func LookupAsset(assetID string, thumbnail bool) (Pack, StickerAsset, string, bo
 }
 
 // LookupByFile validates a pack/file path against the signed manifest (no directory traversal).
+// 仅用于把历史相对路径映射回 asset_id，随后由 API 302 到对象存储直链。
 func LookupByFile(path string) (Pack, StickerAsset, bool) {
 	load()
 	path = strings.TrimPrefix(path, "/")
@@ -205,32 +205,4 @@ func LookupByFile(path string) (Pack, StickerAsset, bool) {
 		}
 	}
 	return Pack{}, StickerAsset{}, false
-}
-
-// Open returns an embedded asset by manifest-validated path.
-func Open(path string) (fs.File, error) {
-	path = strings.TrimPrefix(path, "/")
-	if _, ok := files[path]; !ok {
-		return nil, fmt.Errorf("sticker asset not found")
-	}
-	return assetsFS.Open("assets/" + path)
-}
-
-// ReadFile reads an embedded asset by manifest-validated path.
-func ReadFile(path string) ([]byte, error) {
-	path = strings.TrimPrefix(path, "/")
-	if _, ok := files[path]; !ok {
-		return nil, fmt.Errorf("sticker asset not found")
-	}
-	return assetsFS.ReadFile("assets/" + path)
-}
-
-func AllAssetPaths() []string {
-	load()
-	out := make([]string, 0, len(files))
-	for f := range files {
-		out = append(out, f)
-	}
-	sort.Strings(out)
-	return out
 }

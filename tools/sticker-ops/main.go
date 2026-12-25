@@ -10,7 +10,7 @@
 //	prune    delete objects whose custom asset is soft-deleted and unreferenced (dry-run default).
 //
 // The tool never deletes local/binary resources and never drops tables. Every step is resumable:
-// the im_sticker_object_migration ledger records per-object status and last error.
+// 表情包二进制已全部迁到对象存储；本工具用于把 assets 目录里的源素材（重新）上传并校验。
 package main
 
 import (
@@ -22,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ type options struct {
 	ensureCats bool
 	apply      bool
 	jsonOut    bool
+	// assetsDir 是重新上传/校验时读取官方表情包源文件的本地目录。
+	// 运行期服务端不再携带这些文件，它们只是种子素材。
+	assetsDir string
 }
 
 func main() {
@@ -57,6 +61,7 @@ func main() {
 	fs.BoolVar(&opts.ensureCats, "ensure-catalog", false, "insert missing official pack/sticker rows from the embedded manifest")
 	fs.BoolVar(&opts.apply, "apply", false, "prune: actually delete (otherwise dry-run)")
 	fs.BoolVar(&opts.jsonOut, "json", false, "machine-readable summary")
+	fs.StringVar(&opts.assetsDir, "assets", "tools/sticker-ops/assets", "local sticker source dir used for (re)upload (not shipped in the runtime image)")
 	presignKey := fs.String("key", "", "presign: object key, e.g. sticker/official/<pack>/<asset>.png")
 	presignTTL := fs.Int("ttl", 900, "presign: link lifetime in seconds")
 	_ = fs.Parse(os.Args[2:])
@@ -202,13 +207,13 @@ func runMigrate(ctx context.Context, store *stickerstore.Store, pool *pgxpool.Po
 				sum.recordErr("key " + st.AssetID + ": " + err.Error())
 				continue
 			}
-			data, err := stickerlibrary.ReadFile(st.File)
+			data, err := readAssetFile(opts.assetsDir, st.File)
 			if err != nil {
-				sum.recordErr("read embedded " + st.File + ": " + err.Error())
+				sum.recordErr("read source " + st.File + ": " + err.Error())
 				continue
 			}
 			if got := sha256Hex(data); got != strings.ToLower(st.SHA256) {
-				sum.recordErr("embedded sha mismatch for " + st.AssetID + " (manifest " + st.SHA256 + ", actual " + got + ")")
+				sum.recordErr("source sha mismatch for " + st.AssetID + " (manifest " + st.SHA256 + ", actual " + got + ")")
 				continue
 			}
 			if err := migrateObject(ctx, store, pool, opts, objectJob{
@@ -227,9 +232,9 @@ func runMigrate(ctx context.Context, store *stickerstore.Store, pool *pgxpool.Po
 					sum.recordErr("thumb key " + st.AssetID + ": " + err.Error())
 					continue
 				}
-				tdata, err := stickerlibrary.ReadFile(st.Thumbnail)
+				tdata, err := readAssetFile(opts.assetsDir, st.Thumbnail)
 				if err != nil {
-					sum.recordErr("read embedded thumb " + st.Thumbnail + ": " + err.Error())
+					sum.recordErr("read source thumb " + st.Thumbnail + ": " + err.Error())
 					continue
 				}
 				sum.Thumbs++
@@ -349,41 +354,34 @@ func migrateObject(ctx context.Context, store *stickerstore.Store, pool *pgxpool
 		}
 	} else {
 		if err := store.Put(ctx, job.key, job.data, job.contentType, stickerstore.CacheControlFor(job.official)); err != nil {
-			markLedger(ctx, pool, job, "failed", 0, err.Error())
 			return fmt.Errorf("upload %s: %w", job.key, err)
 		}
 		sum.Uploaded++
 		justUploaded = true
 	}
 	if !justUploaded {
-		markLedger(ctx, pool, job, "verified", size, "")
 		return nil
 	}
 
 	size, err = store.Stat(ctx, job.key)
 	if err != nil {
-		markLedger(ctx, pool, job, "failed", 0, err.Error())
 		return fmt.Errorf("stat %s: %w", job.key, err)
 	}
 	if size != int64(len(job.data)) {
 		msg := fmt.Sprintf("size mismatch after upload: stored %d, expected %d", size, len(job.data))
-		markLedger(ctx, pool, job, "failed", size, msg)
 		return fmt.Errorf("%s: %s", job.key, msg)
 	}
 	if opts.verify {
 		stored, err := store.Get(ctx, job.key, stickerstore.MaxFileBytes)
 		if err != nil {
-			markLedger(ctx, pool, job, "failed", size, err.Error())
 			return fmt.Errorf("verify %s: %w", job.key, err)
 		}
 		if sha256Hex(stored) != sha256Hex(job.data) {
 			msg := "sha256 mismatch after upload"
-			markLedger(ctx, pool, job, "failed", size, msg)
 			return fmt.Errorf("%s: %s", job.key, msg)
 		}
 	}
 	sum.Verified++
-	markLedger(ctx, pool, job, "verified", size, "")
 	return nil
 }
 
@@ -398,16 +396,18 @@ func thumbKeyOrEmpty(store *stickerstore.Store, packID string, st stickerlibrary
 	return k
 }
 
-func markLedger(ctx context.Context, pool *pgxpool.Pool, job objectJob, status string, size int64, errMsg string) {
-	if pool == nil {
-		return
+// readAssetFile 从本地种子素材目录读取官方表情包二进制。
+// 服务端运行期已不再内嵌这些文件（全部在对象存储里），这里只在重新上传/校验时使用。
+func readAssetFile(dir, rel string) ([]byte, error) {
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" {
+		return nil, fmt.Errorf("empty asset path")
 	}
-	_, _ = pool.Exec(ctx, `insert into im_sticker_object_migration
-(object_key, asset_id, pack_id, kind, source_path, sha256, size_bytes, status, attempts, last_error)
-values ($1,$2,$3,$4,$5,$6,$7,$8,1,$9)
-on conflict (object_key) do update set status=excluded.status, size_bytes=excluded.size_bytes,
-attempts=im_sticker_object_migration.attempts+1, last_error=excluded.last_error, updated_at=now()`,
-		job.key, job.assetID, job.packID, job.kind, job.sourcePath, job.sha, size, status, errMsg)
+	clean := filepath.Clean(rel)
+	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+		return nil, fmt.Errorf("invalid asset path %q", rel)
+	}
+	return os.ReadFile(filepath.Join(dir, clean))
 }
 
 func (s *migrateSummary) recordErr(msg string) {
@@ -445,11 +445,9 @@ type checkResult struct {
 	CustomRows       int      `json:"customRows"`
 	CustomMissing    int      `json:"customMissing"`
 	CustomUnbound    int      `json:"customUnbound"`
-	LedgerFailed     int      `json:"ledgerFailed"`
 	OrphanObjects    int      `json:"orphanObjects"`
 	OrphanSample     []string `json:"orphanSample,omitempty"`
 	ProblemSample    []string `json:"problemSample,omitempty"`
-	MigrationPending int      `json:"migrationPending"`
 }
 
 func runCheck(ctx context.Context, store *stickerstore.Store, pool *pgxpool.Pool, opts options) error {
@@ -512,12 +510,6 @@ from im_sticker_custom_asset`)
 	}
 	crows.Close()
 
-	if err := pool.QueryRow(ctx, `select count(*) from im_sticker_object_migration where status='failed'`).Scan(&res.LedgerFailed); err != nil {
-		res.LedgerFailed = 0
-	}
-	if err := pool.QueryRow(ctx, `select count(*) from im_sticker_object_migration where status='pending'`).Scan(&res.MigrationPending); err != nil {
-		res.MigrationPending = 0
-	}
 
 	// Orphans: objects under sticker/ that no row points at.
 	for _, prefix := range []string{stickerstore.PrefixOfficial, stickerstore.PrefixCustom} {
@@ -541,7 +533,7 @@ from im_sticker_custom_asset`)
 	} else {
 		fmt.Printf("official rows=%d unbound=%d missing=%d thumbsMissing=%d\n", res.OfficialRows, res.OfficialUnbound, res.OfficialMissing, res.ThumbsMissing)
 		fmt.Printf("custom rows=%d unbound=%d missing=%d\n", res.CustomRows, res.CustomUnbound, res.CustomMissing)
-		fmt.Printf("ledger failed=%d pending=%d orphanObjects=%d\n", res.LedgerFailed, res.MigrationPending, res.OrphanObjects)
+		fmt.Printf("orphanObjects=%d\n", res.OrphanObjects)
 		for _, s := range res.ProblemSample {
 			fmt.Println("  ! " + s)
 		}
@@ -726,20 +718,6 @@ func ensureSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		`alter table im_sticker_custom_asset add column if not exists mime_type varchar(64) not null default ''`,
 		`alter table im_sticker_custom_asset add column if not exists status varchar(32) not null default 'active'`,
 		`alter table im_sticker_custom_asset add column if not exists deleted_at timestamptz`,
-		`create table if not exists im_sticker_object_migration (
-  object_key  varchar(512) primary key,
-  asset_id    varchar(160) not null default '',
-  pack_id     varchar(128) not null default '',
-  kind        varchar(32) not null default 'official',
-  source_path varchar(512) not null default '',
-  sha256      varchar(64) not null default '',
-  size_bytes  bigint not null default 0,
-  status      varchar(32) not null default 'pending',
-  attempts    integer not null default 0,
-  last_error  text not null default '',
-  created_at  timestamptz not null default now(),
-  updated_at  timestamptz not null default now()
-)`,
 	}
 	for _, s := range stmts {
 		if _, err := pool.Exec(ctx, s); err != nil {

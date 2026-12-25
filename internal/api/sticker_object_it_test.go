@@ -13,7 +13,6 @@ package api
 //	$env:AIM_STICKER_IT_DIAL=127.0.0.1:443  (where file.aim.alsoapp.com should be dialed)
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -26,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -231,9 +231,14 @@ func TestStickerAssetURLServedOverFileDomainIT(t *testing.T) {
 	if !ok {
 		t.Fatalf("asset %s not in embedded catalog", assetID)
 	}
-	want, err := stickerlibrary.ReadFile(path)
+	// 二进制不再内嵌：对照仓库里的种子素材（与上传到对象存储的源文件一致）。
+	srcDir := os.Getenv("STICKER_ASSET_DIR")
+	if srcDir == "" {
+		srcDir = filepath.Join("..", "..", "tools", "sticker-ops", "assets")
+	}
+	want, err := os.ReadFile(filepath.Join(srcDir, filepath.FromSlash(path)))
 	if err != nil {
-		t.Fatalf("read embedded copy: %v", err)
+		t.Fatalf("read source copy %s: %v", path, err)
 	}
 	wantSum := sha256.Sum256(want)
 	gotSum := sha256.Sum256(body)
@@ -276,7 +281,7 @@ func TestStickerFileRouteRedirectsToFileDomainIT(t *testing.T) {
 		t.Fatalf("asset %s missing from catalog", assetID)
 	}
 	exp := time.Now().Add(5 * time.Minute).Unix()
-	signed := fmt.Sprintf("/sticker/file/%s?exp=%d&sig=%s", path, exp, api.sign(path, exp))
+	signed := fmt.Sprintf("/sticker/file/%s?exp=%d", path, exp)
 	params := gin.Params{{Key: "path", Value: path}}
 
 	rec := stickerITCall(api.File, http.MethodGet, signed, "", params)
@@ -289,15 +294,8 @@ func TestStickerFileRouteRedirectsToFileDomainIT(t *testing.T) {
 		t.Fatalf("redirect target is not the unified file domain: %s", loc)
 	}
 
-	// Tampered signature must be rejected (no redirect, no bytes).
-	bad := fmt.Sprintf("/sticker/file/%s?exp=%d&sig=deadbeef", path, exp)
-	if r := stickerITCall(api.File, http.MethodGet, bad, "", params); r.Code != http.StatusForbidden {
-		t.Fatalf("tampered signature returned %d, want 403", r.Code)
-	}
-
-	// Fallback: while an asset is not yet migrated the API still serves the embedded bytes,
-	// which is what keeps old clients and history messages working mid-migration.
-	if _, err := api.db.Pool.Exec(ctx, `update im_sticker_sticker set object_key='' where asset_id=$1`, assetID); err != nil {
+	// 表情包二进制不再内嵌、也不在服务器本地：对象缺失时只能 410，不允许回退到本地字节。
+	if _, err := api.db.Pool.Exec(ctx, `update im_sticker_sticker set object_key='', thumbnail_object_key='' where asset_id=$1`, assetID); err != nil {
 		t.Fatalf("unbind object key: %v", err)
 	}
 	restored := false
@@ -313,13 +311,8 @@ func TestStickerFileRouteRedirectsToFileDomainIT(t *testing.T) {
 
 	fresh := &StickerApi{secret: api.secret, db: api.db, objects: api.objects, urlCache: map[string]stickerURLCacheEntry{}}
 	rec = stickerITCall(fresh.File, http.MethodGet, signed, "", params)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("embedded fallback returned %d, want 200", rec.Code)
-	}
-	if !bytes.HasPrefix(rec.Body.Bytes(), []byte{0x89, 'P', 'N', 'G'}) &&
-		!bytes.HasPrefix(rec.Body.Bytes(), []byte("GIF8")) &&
-		!bytes.HasPrefix(rec.Body.Bytes(), []byte("RIFF")) {
-		t.Fatalf("fallback body does not look like an image: %x", rec.Body.Bytes()[:min(len(rec.Body.Bytes()), 8)])
+	if rec.Code != http.StatusGone {
+		t.Fatalf("missing object returned %d, want 410", rec.Code)
 	}
 }
 
