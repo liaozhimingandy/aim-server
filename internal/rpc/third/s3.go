@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"path"
 	"strconv"
 	"time"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/common/storage/model"
 	"github.com/aim-im/aim-protocol/third"
 	"github.com/aim-im/aim-tools/errs"
@@ -177,6 +179,13 @@ func (t *thirdServer) AccessURL(ctx context.Context, req *third.AccessURLReq) (*
 	}
 	expireTime, rawURL, err := t.s3dataBase.AccessURL(ctx, req.Name, t.defaultExpire, opt)
 	if err != nil {
+		// 元数据里没有这个对象属于「文件不存在」，不是服务端故障。
+		// 底层 Take() 返回的是 database.ErrRecordNotFound（普通 error），若不在这里换成
+		// servererrs.ErrRecordNotFound，RPC 拦截器会把它编码成 500，HTTP 层就只能回 500，
+		// 于是任何缺失的媒体地址（含 GET /object/<key>/ 这种带尾斜杠的请求）都变成 5xx。
+		if errors.Is(err, database.ErrRecordNotFound) {
+			return nil, servererrs.ErrRecordNotFound.WrapMsg("object not found", "name", req.Name)
+		}
 		return nil, err
 	}
 	return &third.AccessURLResp{

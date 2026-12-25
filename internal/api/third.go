@@ -156,13 +156,18 @@ func (o *ThirdApi) CompleteFormData(c *gin.Context) {
 }
 
 func (o *ThirdApi) ObjectRedirect(c *gin.Context) {
-	name := c.Param("name")
+	// gin 的通配参数带前导 "/"（重复斜杠时会带多个），对象 key 本身不会以 "/" 开头，统一剥掉。
+	name := strings.TrimLeft(c.Param("name"), "/")
 	if name == "" {
 		c.String(http.StatusBadRequest, "name is empty")
 		return
 	}
-	if name[0] == '/' {
-		name = name[1:]
+	// 对象 key 不会以 "/" 结尾，这种请求（典型来源是浏览器或代理自动补的尾斜杠）一定取不到对象。
+	// 以前会拿 "xxx.png/" 去查元数据，查不到后一路被当成服务端故障返回 500；
+	// 这里直接按「没有这个对象」返回 404，既省掉一次必然失败的 RPC，也不再污染 5xx 指标。
+	if strings.HasSuffix(name, "/") {
+		c.String(http.StatusNotFound, "object not found")
+		return
 	}
 	operationID := c.Query("operationID")
 	if operationID == "" {
