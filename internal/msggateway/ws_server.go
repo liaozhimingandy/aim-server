@@ -141,6 +141,10 @@ func NewWsServer(msgGatewayConfig *Config, opts ...Option) *WsServer {
 	upgrader := &websocket.Upgrader{
 		HandshakeTimeout: config.handshakeTimeout,
 		CheckOrigin:      func(r *http.Request) bool { return true },
+		// WEB-02：允许客户端用子协议承载附加信息（"aim.v1" + "aim.token.<jwt>"）。
+		// 这里声明服务端会回显 "aim.v1"：浏览器要求服务端从客户端提供的子协议里选一个，
+		// 否则握手失败；token 子协议不回显（它只是承载字段，不是真正协商的协议）。
+		Subprotocols: []string{WebSocketSubprotocol},
 	}
 	v := validator.New()
 	return &WsServer{

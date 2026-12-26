@@ -38,6 +38,14 @@ const (
 	JsSDK = "js"
 )
 
+// WebSocket 子协议（WEB-02）：浏览器无法设置自定义请求头，改用子协议承载 token。
+//   - WebSocketSubprotocol：握手协商的固定子协议，服务端必须在响应里回显它；
+//   - SubprotocolTokenPrefix：形如 "aim.token.<jwt>"，服务端剥离前缀得到 token。
+const (
+	WebSocketSubprotocol   = "aim.v1"
+	SubprotocolTokenPrefix = "aim.token."
+)
+
 const (
 	WebSocket = iota + 1
 )

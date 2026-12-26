@@ -101,8 +101,14 @@ func ephemeralSingleChatUsers(conversationID string) []string {
 }
 
 // broadcastLifecycleEvent 用统一的瞬态通知把生命周期事件推给会话里所有在线设备。
-// 通知带 history=false / unreadCount=false / offlinePush=false，不进未读、不补离线推送，
-// 与撤回通知（MsgRevokeNotification）走同一套机制。
+// 通知带 history=false / unreadCount=false / offlinePush=false / sendMsg=false，
+// 不进未读、不补离线推送，与撤回通知（MsgRevokeNotification）走同一套机制。
+//
+// SER-05：这里必须 sendMsg=false。msgtransfer 的 categorizeMessageLists 只有在
+// options.IsSendMsg() 为真时才把消息放进 storageMsgList，一旦为真就会给它分配
+// conversation_seq 并写 im_message——瞬态生命周期事件会凭空消耗会话序列号、
+// 污染历史分页与 seq 游标，接收端还会把它当一条"真实消息"入库。
+// 置为 false 后它只会进 notStorageNotificationList，直接走 push topic 投递。
 func (e *EphemeralApi) broadcastLifecycleEvent(ctx context.Context, conversationID string, contentType int32, tips *ephemeralTips) {
 	if e.Client == nil {
 		return
@@ -125,7 +131,7 @@ func (e *EphemeralApi) broadcastLifecycleEvent(ctx context.Context, conversation
 		datautil.SetSwitchFromOptions(options, constant.IsOfflinePush, false)
 		datautil.SetSwitchFromOptions(options, constant.IsUnreadCount, false)
 		datautil.SetSwitchFromOptions(options, constant.IsConversationUpdate, false)
-		datautil.SetSwitchFromOptions(options, constant.IsSendMsg, true)
+		datautil.SetSwitchFromOptions(options, constant.IsSendMsg, false)
 		md := &sdkws.MsgData{
 			SendID:      "ephemeral",
 			RecvID:      recvID,

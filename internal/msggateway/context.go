@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"aim/aim-server/pkg/common/servererrs"
@@ -133,12 +134,34 @@ func (c *UserConnContext) parseByQuery(query url.Values, header http.Header) err
 	if info.Compression == "" {
 		info.Compression = header.Get(Compression)
 	}
+	// WEB-02：浏览器拿不到自定义请求头，只能通过 Sec-WebSocket-Protocol 传附加信息。
+	// 允许 token 放在子协议里（"aim.token.<jwt>"），这样 URL query 里不再出现 token，
+	// 避免被网关/代理访问日志、Referer、浏览器历史记录留存。query 里仍带 token 的
+	// 老客户端（Android / iOS / SDK Core）行为完全不变。
+	if info.Token == "" {
+		info.Token = tokenFromSubprotocols(header)
+	}
 	background, err := strconv.ParseBool(query.Get(BackgroundStatus))
 	if err != nil {
 		return err
 	}
 	info.Background = background
 	return c.checkInfo(&info)
+}
+
+// tokenFromSubprotocols 从 Sec-WebSocket-Protocol 列表里取出 "aim.token." 前缀的子协议。
+// 子协议本身必须符合 HTTP token 语法，JWT 的字符集（字母数字、'-'、'_'、'.'、'~'、'+'、'/'、'='）
+// 在浏览器里会被原样发送，这里只做前缀剥离，不做二次解码，避免改变 token 语义。
+func tokenFromSubprotocols(header http.Header) string {
+	for _, value := range header.Values("Sec-WebSocket-Protocol") {
+		for _, protocol := range strings.Split(value, ",") {
+			protocol = strings.TrimSpace(protocol)
+			if strings.HasPrefix(protocol, SubprotocolTokenPrefix) {
+				return strings.TrimPrefix(protocol, SubprotocolTokenPrefix)
+			}
+		}
+	}
+	return ""
 }
 
 func (c *UserConnContext) parseByJson(data string) error {

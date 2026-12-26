@@ -66,7 +66,9 @@ func openTestDB(t *testing.T) *pg.DB {
 func truncate(t *testing.T, db *pg.DB, tables ...string) {
 	t.Helper()
 	for _, tb := range tables {
-		if _, err := db.Pool.Exec(context.Background(), "truncate table "+tb); err != nil {
+		// cascade：迁移 0030 之后 im_message_lifecycle / im_message_lifecycle_receipt /
+		// im_view_once_payload 通过外键引用 im_message，直接 truncate 会被 PostgreSQL 拒绝。
+		if _, err := db.Pool.Exec(context.Background(), "truncate table "+tb+" cascade"); err != nil {
 			t.Fatalf("truncate %s: %v", tb, err)
 		}
 	}
