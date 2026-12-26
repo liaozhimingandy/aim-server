@@ -267,6 +267,9 @@ func (e *Ephemeral) PurgeMessageContent(ctx context.Context, messageID string, n
 		`update im_message
 		    set content = '{}',
 		        ex = coalesce(nullif(ex,''),'{}'),
+		        attached_info = '',
+		        offline_push = null,
+		        at_user_id_list = '{}',
 		        options = coalesce(options,'{}'::jsonb)
 		  where server_msg_id = $1`, messageID)
 	if err != nil {
@@ -403,4 +406,21 @@ func (e *Ephemeral) LoadViewOncePayload(ctx context.Context, messageID string) (
 		return "", errs.Wrap(err)
 	}
 	return content, nil
+}
+
+// GetMessageSender 返回发送者与会话，用于一次性查看的两个前置校验：
+//  1. 发送方本人不应消耗自己的「一次性」额度；
+//  2. 请求里的 conversation_id 必须真的是这条消息所属的会话（防跨会话越权）。
+func (e *Ephemeral) GetMessageSender(ctx context.Context, messageID string) (string, string, error) {
+	var senderID, conversationID string
+	err := e.db.conn(ctx).QueryRow(ctx,
+		`select sender_id, conversation_id from im_message where server_msg_id=$1`, messageID).
+		Scan(&senderID, &conversationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", errs.Wrap(err)
+	}
+	return senderID, conversationID, nil
 }

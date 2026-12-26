@@ -266,6 +266,10 @@ func (e *EphemeralApi) MarkRead(c *gin.Context) {
 	var started []string
 	for _, messageID := range req.MessageIDs {
 		rec := records[messageID]
+		// 越权保护：只接受属于本会话的消息，否则可以拿别的会话的 message_id 探测生命周期状态。
+		if rec != nil && rec.ConversationID != req.ConversationID {
+			continue
+		}
 		if rec == nil || rec.Mode != model.LifecycleModeAfterRead || rec.Status != model.LifecycleStatusActive {
 			if rec != nil {
 				out[messageID] = rec.Snapshot()
@@ -341,6 +345,10 @@ func (e *EphemeralApi) GetStatus(c *gin.Context) {
 	}
 	out := make(map[string]*model.LifecycleSnapshot, len(records))
 	for messageID, rec := range records {
+		// 同样的越权保护：跨会话的 message_id 一律不返回。
+		if rec.ConversationID != req.ConversationID {
+			continue
+		}
 		out[messageID] = rec.Snapshot()
 	}
 	apiresp.GinSuccess(c, gin.H{"lifecycles": out, "server_time": time.Now().UnixMilli()})
@@ -390,7 +398,28 @@ func (e *EphemeralApi) OpenViewOnce(c *gin.Context) {
 		apiresp.GinError(c, errs.ErrRecordNotFound.WrapMsg("view-once payload is gone"))
 		return
 	}
+	// 越权校验：消息必须属于请求里的会话，否则「任意会话成员 + 任意 message_id」就能拿到别人的媒体。
+	senderID, conversationID, err := e.store.GetMessageSender(c, req.MessageID)
+	if err != nil {
+		apiresp.GinError(c, err)
+		return
+	}
+	if senderID == "" || conversationID != req.ConversationID {
+		apiresp.GinError(c, errs.ErrNoPermission.WrapMsg("message does not belong to this conversation"))
+		return
+	}
 	now := time.Now().UTC()
+	// 发送方本人不消耗一次性额度：否则自己发的图自己只能看一次，属于明显缺陷。
+	if caller == senderID {
+		apiresp.GinSuccess(c, gin.H{
+			"content":     json.RawMessage(payload),
+			"opened_at":   now.UnixMilli(),
+			"expires_at":  now.Add(time.Minute).UnixMilli(),
+			"sender_view": true,
+			"server_time": now.UnixMilli(),
+		})
+		return
+	}
 	view, first, err := e.store.OpenViewOnce(c, req.MessageID, req.ConversationID, caller, now, 60*time.Second)
 	if err != nil {
 		apiresp.GinError(c, err)

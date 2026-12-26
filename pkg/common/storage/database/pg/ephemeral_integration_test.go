@@ -300,6 +300,31 @@ func TestEphemeralViewOnceConcurrentOpen(t *testing.T) {
 	}
 }
 
+func TestEphemeralMessageSenderLookup(t *testing.T) {
+	store, closeFn := ephemeralTestStore(t)
+	defer closeFn()
+	ctx := context.Background()
+	conv := fmt.Sprintf("si_ephemeral_sender_%d", time.Now().UnixNano())
+	messageID := fmt.Sprintf("msg_sender_%d", time.Now().UnixNano())
+	insertTestMessage(t, messageID, conv, "hi", "")
+
+	senderID, conversationID, err := store.GetMessageSender(ctx, messageID)
+	if err != nil {
+		t.Fatalf("get sender: %v", err)
+	}
+	if senderID != "u1" || conversationID != conv {
+		t.Fatalf("sender/conversation mismatch: %s / %s (want u1 / %s)", senderID, conversationID, conv)
+	}
+	// 不存在的消息必须返回空串而不是报错：接口层据此返回「不属于该会话」而不是 500。
+	senderID, conversationID, err = store.GetMessageSender(ctx, "msg_not_exists")
+	if err != nil {
+		t.Fatalf("get sender missing: %v", err)
+	}
+	if senderID != "" || conversationID != "" {
+		t.Fatalf("missing message should return empty, got %s / %s", senderID, conversationID)
+	}
+}
+
 func TestEphemeralReconcileFromMessageEx(t *testing.T) {
 	store, closeFn := ephemeralTestStore(t)
 	defer closeFn()

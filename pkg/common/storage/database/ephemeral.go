@@ -58,6 +58,9 @@ type Ephemeral interface {
 	StashViewOncePayload(ctx context.Context, messageID, content string) error
 	// LoadViewOncePayload 取保险箱里的真实正文；不存在返回空串。
 	LoadViewOncePayload(ctx context.Context, messageID string) (string, error)
+	// GetMessageSender 返回消息发送者 user_id。
+	// 一次性查看要豁免发送方本人的额度，同时也能顺手校验「这条消息确实属于这个会话」。
+	GetMessageSender(ctx context.Context, messageID string) (senderID, conversationID string, err error)
 
 	// ReconcileLifecycles 从 im_message.ex 里补齐缺失的生命周期行，
 	// 用于 msgtransfer 落库后进程崩溃这类「消息在、索引行不在」的恢复场景。
