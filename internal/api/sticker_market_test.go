@@ -54,6 +54,31 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
+func TestNormalizeReorderPackIDs(t *testing.T) {
+	got, err := normalizeReorderPackIDs([]string{" aim_mood_01 ", "aim_pets_01", "", "aim_pets_01 "})
+	if err != nil {
+		// 末尾带空白的 "aim_pets_01 " 与前面的 aim_pets_01 去空白后重复
+		if !strings.Contains(err.Error(), "duplicate") {
+			t.Fatalf("unexpected err: %v", err)
+		}
+	}
+	if got != nil {
+		t.Fatalf("duplicate ids should be rejected, got %v", got)
+	}
+
+	got, err = normalizeReorderPackIDs([]string{" aim_mood_01 ", "", "aim_pets_01"})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(got) != 2 || got[0] != "aim_mood_01" || got[1] != "aim_pets_01" {
+		t.Fatalf("normalize = %v", got)
+	}
+
+	if got, err = normalizeReorderPackIDs(nil); err != nil || len(got) != 0 {
+		t.Fatalf("nil input got=%v err=%v", got, err)
+	}
+}
+
 func TestStickerMarketWhere(t *testing.T) {
 	where, args := stickerMarketWhere(normalizeStickerMarketQuery("", "", "", 1, 20))
 	if where != "where status = 'published'" || len(args) != 0 {

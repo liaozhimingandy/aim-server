@@ -737,6 +737,26 @@ func (s *StickerApi) RemovePack(c *gin.Context) {
 	apiresp.GinSuccess(c, gin.H{"packID": req.PackID, "installed": false})
 }
 
+// normalizeReorderPackIDs 清洗重排请求：去掉空串与首尾空白，拒绝重复 packID。
+// 顺序即客户端期望的展示顺序，所以这里不能排序、不能去重后继续 —— 重复 ID 说明
+// 客户端状态不一致，直接报错让问题暴露。
+func normalizeReorderPackIDs(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, id := range raw {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			return nil, errors.New("duplicate packID")
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
 func (s *StickerApi) ReorderPacks(c *gin.Context) {
 	if !s.ready(c) {
 		return
@@ -757,14 +777,33 @@ func (s *StickerApi) ReorderPacks(c *gin.Context) {
 		apiresp.GinError(c, servererrs.ErrArgs.WrapMsg("too many packs"))
 		return
 	}
+	ids, normErr := normalizeReorderPackIDs(req.PackIDs)
+	if normErr != nil {
+		apiresp.GinError(c, servererrs.ErrArgs.WrapMsg(normErr.Error()))
+		return
+	}
 	ctx := c.Request.Context()
+	// 只允许重排「当前真实安装」的表情包：客户端传了未安装的 packID 属于契约错误，
+	// 直接拒绝，而不是静默跳过 —— 否则接口返回成功但排序其实没生效，属于假成功。
+	if len(ids) > 0 {
+		var installed int
+		if qErr := s.db.Pool.QueryRow(ctx,
+			`select count(*) from im_sticker_user_pack where user_id=$1 and pack_id = any($2::text[])`, uid, ids).Scan(&installed); qErr != nil {
+			apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(qErr.Error()))
+			return
+		}
+		if installed != len(ids) {
+			apiresp.GinError(c, servererrs.ErrArgs.WrapMsg("pack not installed"))
+			return
+		}
+	}
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
 		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	for i, id := range req.PackIDs {
+	for i, id := range ids {
 		if _, err = tx.Exec(ctx, `update im_sticker_user_pack set sort_order=$3, updated_at=now() where user_id=$1 and pack_id=$2`, uid, id, i); err != nil {
 			apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
 			return
@@ -774,7 +813,7 @@ func (s *StickerApi) ReorderPacks(c *gin.Context) {
 		apiresp.GinError(c, servererrs.ErrInternalServer.WrapMsg(err.Error()))
 		return
 	}
-	apiresp.GinSuccess(c, gin.H{"packIDs": req.PackIDs})
+	apiresp.GinSuccess(c, gin.H{"packIDs": ids})
 }
 
 type favoriteDTO struct {
