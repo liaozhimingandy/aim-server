@@ -77,6 +77,9 @@ func newContentTypeConf(conf *config.Notification) map[int32]config.Notification
 		constant.MsgRevokeNotification:  {IsSendMsg: false, ReliabilityLevel: constant.ReliableNotificationNoMsg},
 		constant.HasReadReceipt:         {IsSendMsg: false, ReliabilityLevel: constant.ReliableNotificationNoMsg},
 		constant.DeleteMsgsNotification: {IsSendMsg: false, ReliabilityLevel: constant.ReliableNotificationNoMsg},
+		// 阅后即焚的生命周期事件与策略变更都是「瞬态通知」：不进会话历史、不落未读。
+		constant.EphemeralLifecycleNotification: {IsSendMsg: false, ReliabilityLevel: constant.ReliableNotificationNoMsg},
+		constant.EphemeralPolicyNotification:    {IsSendMsg: false, ReliabilityLevel: constant.ReliableNotificationNoMsg},
 	}
 }
 

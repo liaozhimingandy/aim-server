@@ -107,6 +107,10 @@ const (
 
 	MsgRevokeNotification  = 2101
 	DeleteMsgsNotification = 2102
+	// 阅后即焚：消息生命周期状态变更（首次阅读、过期时间确定、已过期）。
+	EphemeralLifecycleNotification = 2103
+	// 阅后即焚：会话级自动销毁策略变更。
+	EphemeralPolicyNotification = 2104
 
 	HasReadReceipt = 2200
 

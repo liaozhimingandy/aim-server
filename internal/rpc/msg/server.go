@@ -28,6 +28,7 @@ import (
 	"github.com/aim-im/aim-tools/db/redisutil"
 
 	"aim/aim-server/pkg/common/storage/controller"
+	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/rpccache"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/conversation"
@@ -66,6 +67,8 @@ type msgServer struct {
 	notificationSender     *notification.NotificationSender // RPC client for sending notifications.
 	msgNotificationSender  *MsgNotificationSender           // RPC client for sending msg notifications.
 	config                 *Config                          // Global configuration settings.
+	// EphemeralDB 是阅后即焚的生命周期存储：发送时写快照、阅读时算 expire_at、到期时清正文。
+	EphemeralDB            database.Ephemeral
 	webhookClient          *webhook.Client
 	conversationClient     *rpcli.ConversationClient
 	privacyClient          *rpcli.PrivacyClient
@@ -115,6 +118,7 @@ func Start(ctx context.Context, config *Config, client discovery.SvcDiscoveryReg
 	conversationClient := rpcli.NewConversationClient(conversationConn)
 	s := &msgServer{
 		MsgDatabase:            msgDatabase,
+		EphemeralDB:            pg.NewEphemeral(pgdb),
 		RegisterCenter:         client,
 		UserLocalCache:         rpccache.NewUserLocalCache(rpcli.NewUserClient(userConn), &config.LocalCacheConfig, rdb),
 		GroupLocalCache:        rpccache.NewGroupLocalCache(rpcli.NewGroupClient(groupConn), &config.LocalCacheConfig, rdb),

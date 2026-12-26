@@ -116,16 +116,29 @@ func (m *msgServer) SendMsg(ctx context.Context, req *pbmsg.SendMsgReq) (*pbmsg.
 		if err := msgcontent.Validate(req.MsgData.ContentType, req.MsgData.Content); err != nil {
 			return nil, errs.ErrArgs.WrapMsg(err.Error())
 		}
+		// 阅后即焚：在投递前定死生命周期快照（服务端权威），并把一次性查看的真实正文挪进保险箱。
+		snapshot, stashed, err := m.prepareEphemeral(ctx, req.MsgData)
+		if err != nil {
+			return nil, err
+		}
+		var resp *pbmsg.SendMsgResp
 		switch req.MsgData.SessionType {
 		case constant.SingleChatType:
-			return m.sendMsgSingleChat(ctx, req)
+			resp, err = m.sendMsgSingleChat(ctx, req)
 		case constant.NotificationChatType:
-			return m.sendMsgNotification(ctx, req)
+			resp, err = m.sendMsgNotification(ctx, req)
 		case constant.ReadGroupChatType:
-			return m.sendMsgGroupChat(ctx, req)
+			resp, err = m.sendMsgGroupChat(ctx, req)
 		default:
 			return nil, errs.ErrArgs.WrapMsg("unknown sessionType")
 		}
+		if err != nil {
+			return nil, err
+		}
+		if snapshot != nil {
+			m.persistEphemeral(ctx, req.MsgData, snapshot, stashed)
+		}
+		return resp, nil
 	}
 	return nil, errs.ErrArgs.WrapMsg("msgData is nil")
 }

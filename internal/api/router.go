@@ -25,6 +25,7 @@ import (
 
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/servererrs"
+	"aim/aim-server/pkg/common/storage/database/pg"
 	"github.com/aim-im/aim-protocol/constant"
 	pbqr "github.com/aim-im/aim-protocol/qr"
 	"github.com/aim-im/aim-tools/apiresp"
@@ -374,6 +375,24 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		msgGroup.POST("/batch_send_msg", m.BatchSendMsg)
 		msgGroup.POST("/check_msg_is_send_success", m.CheckMsgIsSendSuccess)
 		msgGroup.POST("/get_server_time", m.GetServerTime)
+	}
+	// Ephemeral messages（阅后即焚 / 消息自动销毁）
+	{
+		pgdb, err := pg.OpenShared(ctx, config.Postgres)
+		if err != nil {
+			return nil, err
+		}
+		eph := NewEphemeralApi(msg.NewMsgClient(msgConn), rpcli.NewConversationClient(conversationConn), pg.NewEphemeral(pgdb))
+		ephGroup := r.Group("/msg/ephemeral")
+		ephGroup.POST("/get_policy", eph.GetPolicy)
+		ephGroup.POST("/set_policy", eph.SetPolicy)
+		ephGroup.POST("/read", eph.MarkRead)
+		ephGroup.POST("/get_status", eph.GetStatus)
+		ephGroup.POST("/open_view_once", eph.OpenViewOnce)
+		ephGroup.POST("/view_once_status", eph.ViewOnceStatus)
+		// 过期扫描放在 API 进程：它已经有 msg RPC 客户端，可以直接广播生命周期事件。
+		// 多副本部署时靠 SKIP LOCKED 保证同一条消息只会被一个副本处理。
+		eph.StartExpiryWorker(ctx)
 	}
 	// Conversation
 	{
