@@ -757,8 +757,12 @@ type Share struct {
 	Secret          string          `mapstructure:"secret"`
 	RpcRegisterName RpcRegisterName `mapstructure:"rpcRegisterName"`
 	IMAdminUserID   []string        `mapstructure:"imAdminUserID"`
-	MultiLogin      MultiLogin      `mapstructure:"multiLogin"`
-	RPCMaxBodySize  MaxRequestBody  `mapstructure:"rpcMaxBodySize"`
+	// AimTeamUserID 是「AIM 团队」官方系统通知账号的 user_id。
+	// 它只用于「允许服务端以该身份发送正式会话消息」这一件事，不进入 IMAdminUserID，
+	// 因此不会获得任何管理员接口权限。留空表示关闭账号事件通知。
+	AimTeamUserID string `mapstructure:"aimTeamUserID"`
+	MultiLogin    MultiLogin `mapstructure:"multiLogin"`
+	RPCMaxBodySize MaxRequestBody `mapstructure:"rpcMaxBodySize"`
 }
 
 type MaxRequestBody struct {

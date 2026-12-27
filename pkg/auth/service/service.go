@@ -14,10 +14,13 @@ import (
 	"sync"
 	"time"
 
+	"aim/aim-server/pkg/accountnotify"
 	"aim/aim-server/pkg/auth/aimtoken"
 	"aim/aim-server/pkg/auth/logto"
 	"aim/aim-server/pkg/common/idgen"
 	"aim/aim-server/pkg/common/storage/model"
+	"github.com/aim-im/aim-tools/log"
+	"github.com/aim-im/aim-tools/mcontext"
 )
 
 // 业务错误：HTTP 层据此映射状态码与提示语。
@@ -131,13 +134,21 @@ type Service struct {
 	kicker       Kicker
 	notifier     DeviceNotifier
 	accountGuard AccountGuard
-	logto        LogtoVerifier
-	tokens       *aimtoken.Signer
-	cfg          Config
+	// accountNotifier 把注册/首次登录/新设备登录/设备撤销等账号事件交给「AIM 团队」
+	// 通知链路。为 nil 表示功能未启用（未配置团队账号或缺少消息服务），此时全部跳过。
+	accountNotifier AccountNotifier
+	logto           LogtoVerifier
+	tokens          *aimtoken.Signer
+	cfg             Config
 
 	pollMu    sync.Mutex
 	pollCount map[string]*pollBucket
 	now       func() time.Time
+}
+
+// AccountNotifier 接收标准化账号事件；生产实现是 accountnotify.Service。
+type AccountNotifier interface {
+	Handle(ctx context.Context, ev accountnotify.Event) error
 }
 
 type pollBucket struct {
@@ -174,6 +185,67 @@ func (s *Service) SetClock(f func() time.Time) { s.now = f }
 // SetAccountGuard 注入统一的账号禁用状态守卫。
 // 装配后所有登录、Refresh、扫码与 Access Token 鉴权都必须经过它。
 func (s *Service) SetAccountGuard(g AccountGuard) { s.accountGuard = g }
+
+// SetAccountNotifier 注入「AIM 团队」账号事件通知器。
+func (s *Service) SetAccountNotifier(n AccountNotifier) { s.accountNotifier = n }
+
+// notifyAccountEvent 异步投递账号事件。
+//
+// 为什么异步：通知失败不能让登录/退出失败——用户能不能用 App 与「有没有收到提醒」
+// 是两件事。失败只记日志，事件台账里会留下 failed 状态供重试扫描。
+func (s *Service) notifyAccountEvent(ev accountnotify.Event) {
+	if s.accountNotifier == nil {
+		return
+	}
+	if ev.OccurredAt.IsZero() {
+		ev.OccurredAt = s.now()
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(mcontext.NewCtx("account_event_"+ev.EventID), 10*time.Second)
+		defer cancel()
+		if err := s.accountNotifier.Handle(ctx, ev); err != nil {
+			log.ZWarn(ctx, "account event notify failed", err,
+				"eventID", ev.EventID, "eventType", string(ev.Type), "userID", ev.UserID)
+		}
+	}()
+}
+
+// emitLoginEvents 按「注册 / 首次登录 / 新设备 / 常规登录」四态决定发哪一条通知。
+//
+// 语义约定（与产品口径一致）：
+//   - 刚建号 → 只发欢迎通知，避免首次登录同时收到两条；
+//   - 建号后第一次登录 → 只发首次登录提醒；
+//   - 已有设备的情况下出现新的 DeviceID → 发新设备登录提醒；
+//   - 老设备再次登录、Token 刷新、WebSocket 重连 → 不发（防通知轰炸）。
+func (s *Service) emitLoginEvents(userID, accountID string, d *model.Device, created, firstLogin, newDevice bool) {
+	if d == nil {
+		return
+	}
+	ev := accountnotify.Event{
+		UserID:     userID,
+		AccountID:  accountID,
+		DeviceID:   d.DeviceID,
+		DeviceType: d.DeviceType,
+		DeviceName: d.DeviceName,
+		Platform:   d.Platform,
+		Source:     accountnotify.SourceAuthLogin,
+		OccurredAt: s.now(),
+	}
+	switch {
+	case created:
+		ev.EventID = accountnotify.RegisteredEventID(userID)
+		ev.Type = accountnotify.EventRegistered
+	case firstLogin:
+		ev.EventID = accountnotify.FirstLoginEventID(userID)
+		ev.Type = accountnotify.EventFirstLogin
+	case newDevice:
+		ev.EventID = accountnotify.NewDeviceEventID(userID, d.DeviceID)
+		ev.Type = accountnotify.EventNewDeviceLogin
+	default:
+		return
+	}
+	s.notifyAccountEvent(ev)
+}
 
 func (s *Service) checkAccount(ctx context.Context, userID string) error {
 	if s.accountGuard == nil {
@@ -307,30 +379,31 @@ func validDeviceID(id string) bool {
 func defaultUserID() string {
 	return idgen.NewWithPrefix("u_")
 }
-func (s *Service) resolveUser(ctx context.Context, identity *logto.Identity) (string, string, string, error) {
-	userID, err := s.store.FindUserIDByAccountID(ctx, identity.Subject)
+func (s *Service) resolveUser(ctx context.Context, identity *logto.Identity) (userID string, nickname string, faceURL string, created bool, err error) {
+	userID, err = s.store.FindUserIDByAccountID(ctx, identity.Subject)
 	if err == nil {
 		nickname, faceURL, nerr := s.store.TakeUser(ctx, userID)
 		if nerr != nil && !errors.Is(nerr, model.ErrNotFound) {
-			return "", "", "", nerr
+			return "", "", "", false, nerr
 		}
-		return userID, nickname, faceURL, nil
+		return userID, nickname, faceURL, false, nil
 	}
 	if !errors.Is(err, model.ErrNotFound) {
-		return "", "", "", err
+		return "", "", "", false, err
 	}
 	if !s.cfg.AutoProvision {
-		return "", "", "", ErrUnauthorized
+		return "", "", "", false, ErrUnauthorized
 	}
 	newID := s.cfg.NewUserID()
 	if err := s.store.CreateUserWithAccount(ctx, newID, "", "", identity.Subject); err != nil {
 		// 并发首次登录可能被另一个请求抢先建好，回查一次即可。
+		// 这种情况说明账号已经存在，本次调用不算「注册」。
 		if uid, ferr := s.store.FindUserIDByAccountID(ctx, identity.Subject); ferr == nil {
-			return uid, "", "", nil
+			return uid, "", "", false, nil
 		}
-		return "", "", "", err
+		return "", "", "", false, err
 	}
-	return newID, "", "", nil
+	return newID, "", "", true, nil
 }
 
 func isNotFound(err error) bool {

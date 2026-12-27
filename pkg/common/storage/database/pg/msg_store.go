@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aim/aim-server/pkg/common/convid"
 	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/common/storage/model"
 	"github.com/aim-im/aim-protocol/constant"
@@ -612,10 +613,7 @@ func (m *MsgStore) SearchMessage(ctx context.Context, req *msg.SearchMessageReq)
 }
 
 func singleConversationID(a, b string) string {
-	if a > b {
-		a, b = b, a
-	}
-	return "si_" + a + "_" + b
+	return convid.Single(a, b)
 }
 
 func mustInt64(s string) int64 {

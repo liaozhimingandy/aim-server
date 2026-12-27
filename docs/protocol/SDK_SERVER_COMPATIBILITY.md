@@ -171,7 +171,7 @@ SDK 实际拼的 URL（`internal/interaction/long_conn_mgr.go:922-926`）：
 | --- | --- | --- | --- |
 | `clientMsgID` | 客户端 | 幂等键 | 同 `(conversation, sender)` 内唯一；重试必须复用 |
 | `serverMsgID` | 服务端 | 全局唯一主键 | 客户端去重依据 |
-| `conversationID` | 服务端规则 | 会话作用域 | `si_`/`sg_`/`sn_` |
+| `conversationID` | 服务端规则（AIM ID Standard 1.1） | 会话作用域 | `si_`/`sn_`/`n_`/`sg_`/`g_` |
 | `seq` | 服务端（msgtransfer） | 会话内单调递增 | 从 1 开始，**允许空洞** |
 
 ### 幂等的真实行为
@@ -270,7 +270,7 @@ Seq 由 Redis 按块预分配（单聊 `50+size`、群聊 `100+size`）。进程
 | 接口 | 必须这样传 | 传错的后果 |
 | --- | --- | --- |
 | `/conversation/get_sorted_conversation_list` | `userID` + `pagination` | 缺 `userID` → 1001 ArgsError；空用户必须返回 0 条而不是 1004 |
-| `/msg/search_msg` | 只传 `conversationID`（`si_`/`sg_` 前缀），服务端反解收发方与会话类型 | 传 `sessionType` 或空条件 → 1001；非成员 → 1002（服务端已做会话成员校验） |
+| `/msg/search_msg` | 只传 `conversationID`（`si_`/`sg_` 前缀），服务端按 `$` 解析单聊双方与会话类型 | 传 `sessionType` 或空条件 → 1001；非成员 → 1002（服务端已做会话成员校验） |
 | `/friend/get_friend_apply_list` | `userID` + `pagination`，读 `FriendRequests`（首字母大写） | 读小写 `friendRequests` → 列表永远空；该接口是"别人申请我"（ApplyTo） |
 | `/friend/add_friend` | `fromUserID` + `toUserID` + `reqMsg` | 缺 `fromUserID` → 1001 |
 | `/friend/add_friend_response` | `fromUserID` + `toUserID` + `handleResult=1` | 路由写成 `accept_friend` → 404 |

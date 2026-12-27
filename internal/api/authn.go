@@ -149,6 +149,7 @@ func NewAuthnApi(ctx context.Context, cfg *Config, client discovery.SvcDiscovery
 	// 统一账号禁用守卫：登录 / Refresh / 扫码 / Access Token 鉴权全部经过它。
 	svc.SetAccountGuard(guard)
 	attachDeviceNotifier(ctx, svc, cfg, client)
+	attachAimTeamNotifier(ctx, svc, cfg, client, pgdb)
 	return &AuthnApi{
 		svc: svc, tokens: signer, pgdb: pgdb, rdb: rdb, guard: guard,
 		revocations: revocations, gwClient: client,

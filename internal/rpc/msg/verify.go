@@ -19,6 +19,7 @@ import (
 	"aim/aim-server/pkg/common/msgcontent"
 	"aim/aim-server/pkg/common/servererrs"
 	"context"
+	"strings"
 	"github.com/aim-im/aim-tools/utils/datautil"
 	"github.com/aim-im/aim-tools/utils/timeutil"
 	"time"
@@ -39,6 +40,24 @@ var ExcludeContentType = []int{constant.HasReadReceipt}
 // 不能用客户端自己填的 ContentType。
 func isServerGeneratedMsg(msg *sdkws.MsgData) bool {
 	return msg.MsgFrom == constant.SysMsgType
+}
+
+// isAimTeamServerMsg 判断是否为「AIM 团队」官方系统账号的服务端代发消息。
+//
+// 两个条件必须同时成立：
+//  1. 发送者就是配置里的团队账号（share.aimTeamUserID，空串表示功能关闭）；
+//  2. MsgFrom = SysMsgType，即由服务端内部链路构造，客户端 SendMsg 无法伪造。
+//
+// 该账号不放进 imAdminUserID，避免顺带获得管理接口权限。
+func isAimTeamServerMsg(teamUserID string, data *sdkws.MsgData) bool {
+	if data == nil {
+		return false
+	}
+	teamID := strings.TrimSpace(teamUserID)
+	if teamID == "" {
+		return false
+	}
+	return data.SendID == teamID && isServerGeneratedMsg(data)
 }
 
 // isReservedNotificationContentType 表示该内容类型（1000-5000 通知区间）保留给服务端。
@@ -78,6 +97,13 @@ func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgRe
 				"call record content type is reserved for server", "contentType", data.MsgData.ContentType)
 		}
 		if datautil.Contain(data.MsgData.SendID, m.config.Share.IMAdminUserID...) {
+			return nil
+		}
+		// 「AIM 团队」官方系统账号：与普通用户之间不存在好友关系，但必须能向任意用户
+		// 推送账号安全通知（注册欢迎、新设备登录、异常登录等）。这里只放行「服务端代发」
+		// 的消息（MsgFrom=SysMsgType），客户端即使拿到 SendID 也无法伪造；
+		// 同时不把该账号放进 imAdminUserID，避免顺带获得管理接口权限。
+		if isAimTeamServerMsg(m.config.Share.AimTeamUserID, data.MsgData) {
 			return nil
 		}
 		// 已读回执（2200）由终端发送、语义上只是状态同步，保持原有的放行行为。

@@ -24,6 +24,7 @@ import (
 	"aim/aim-server/pkg/apistruct"
 	"aim/aim-server/pkg/authverify"
 	"aim/aim-server/pkg/common/config"
+	"aim/aim-server/pkg/common/convid"
 	"aim/aim-server/pkg/common/msgcontent"
 	"aim/aim-server/pkg/rpcli"
 	"github.com/aim-im/aim-protocol/constant"
@@ -396,10 +397,8 @@ func (m *MessageApi) SearchMsg(c *gin.Context) {
 //
 // 群聊 sg_<groupID>：存储层按 group_id 过滤，调用方必须是该群成员
 // （用会话记录判定，群成员的会话由系统消息创建）。
-// 单聊 si_<a>_<b>：存储层用 send_id/recv_id 推导 conversation_id，必须还原出双方。
-// 用户 ID 本身可能含下划线（probe_d），不能简单 Split("_")；这里利用"会话 ID 由双方
-// 排序后拼接"的规则，从调用方自己那一侧切分，再回推会话 ID 校验，切错必然对不上，
-// 因此不会读到别人的会话。
+// 单聊 si_<a>$<b>：成员之间用 "$" 分隔（AIM ID Standard 1.1），user_id 里不会出现 "$"，
+// 因此可以无歧义解析出双方；再用参与人重算一次 ID 做校验，构造 ID 读不到别人的会话。
 func (m *MessageApi) fillSearchConversation(ctx context.Context, req *msg.SearchMessageReq, conversationID, callerID string) error {
 	if conversationID == "" {
 		return nil
@@ -415,38 +414,24 @@ func (m *MessageApi) fillSearchConversation(ctx context.Context, req *msg.Search
 		req.RecvID = gid
 		return nil
 	}
-	if rest, ok := strings.CutPrefix(conversationID, "si_"); ok {
+	if convid.IsSingle(conversationID) {
 		if callerID == "" {
 			return errs.ErrArgs.WrapMsg("caller is required for single chat search")
 		}
-		other, ok := splitSingleConversation(rest, callerID)
-		if !ok {
+		a, b, ok := convid.SplitSingle(conversationID)
+		if !ok || (a != callerID && b != callerID) {
 			return errs.ErrNoPermission.WrapMsg("caller is not a participant of the conversation")
 		}
-		sendID, recvID := callerID, other
-		if sendID > recvID {
-			sendID, recvID = recvID, sendID
-		}
-		if "si_"+sendID+"_"+recvID != conversationID {
+		// 用参与人重算一次会话 ID 做一致性校验，避免构造 ID 命中别人的会话。
+		if convid.Single(a, b) != conversationID {
 			return errs.ErrNoPermission.WrapMsg("caller is not a participant of the conversation")
 		}
 		req.SessionType = constant.SingleChatType
-		req.SendID = sendID
-		req.RecvID = recvID
+		req.SendID = a
+		req.RecvID = b
 		return nil
 	}
 	return errs.ErrArgs.WrapMsg("unknown conversationID prefix")
-}
-
-// splitSingleConversation 从 si_ 之后的片段里切出对方用户 ID。
-func splitSingleConversation(rest, callerID string) (string, bool) {
-	if other, ok := strings.CutPrefix(rest, callerID+"_"); ok && other != "" {
-		return other, true
-	}
-	if other, ok := strings.CutSuffix(rest, "_"+callerID); ok && other != "" {
-		return other, true
-	}
-	return "", false
 }
 
 // checkConversationMember 用会话记录判断调用方是否属于该会话，避免任意用户按 groupID 拉群消息。

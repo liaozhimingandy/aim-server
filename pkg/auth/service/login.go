@@ -33,13 +33,30 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 		return nil, err
 	}
 
-	userID, nickname, faceURL, err := s.resolveUser(ctx, identity)
+	userID, nickname, faceURL, created, err := s.resolveUser(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
 	// 账号状态检查必须在签发 Token、创建设备/会话之前完成。
 	if err := s.checkAccount(ctx, userID); err != nil {
 		return nil, err
+	}
+
+	// 登录通知的判定依据全部来自服务端可信数据：
+	//   - 是否新建设备：DeviceID 是否已存在于该用户的设备记录里；
+	//   - 是否首次登录：该用户在本次登录前是否压根没有设备记录。
+	// 客户端上报的设备名只用于展示，不参与「是否新设备」的判断。
+	knownDevices, derr := s.store.ListDevices(ctx, userID)
+	if derr != nil {
+		knownDevices = nil
+	}
+	firstLogin := len(knownDevices) == 0
+	deviceKnown := false
+	for _, d := range knownDevices {
+		if d != nil && d.DeviceID == in.DeviceID {
+			deviceKnown = true
+			break
+		}
 	}
 
 	device, err := s.store.UpsertDevice(ctx, newID(), &model.Device{
@@ -67,6 +84,8 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 		return nil, err
 	}
 	pair.Nickname, pair.FaceURL = nickname, faceURL
+	// 只有登录真正成功（会话签发完成）才发通知：登录失败不得产生「登录成功」提醒。
+	s.emitLoginEvents(userID, identity.Subject, device, created, firstLogin, !deviceKnown)
 	return &LoginResult{TokenPair: *pair, Platform: in.DeviceType}, nil
 }
 

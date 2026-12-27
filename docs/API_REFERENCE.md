@@ -275,14 +275,14 @@ POST /group/get_group_member_list
 `POST /msg/newest_seq`
 
 ```json
-{ "conversationIDs": [ "si_u_a_u_b", "sg_g_p06" ] }
+{ "conversationIDs": [ "si_u_a$u_b", "sg_g_p06" ] }
 ```
 
 ```json
-{ "seqs": { "si_u_a_u_b": 42, "sg_g_p06": 7 } }
+{ "seqs": { "si_u_a$u_b": 42, "sg_g_p06": 7 } }
 ```
 
-会话 ID 规则：单聊 `si_<小ID>_<大ID>`（按字典序），群聊 `sg_<groupID>`，通知 `sn_<userID>`。
+会话 ID 规则（AIM ID Standard 1.1）：单聊 `si_<小ID>$<大ID>`（按字典序），群聊 `sg_<groupID>`，单聊通知 `sn_<a>$<b>`，通知 `n_<a>$<b>`。详见 `docs/AIM_ID_STANDARD.md`。
 
 ### 6.4 按 Seq 拉取消息
 
@@ -291,7 +291,7 @@ POST /group/get_group_member_list
 ```json
 {
   "userID": "u_b",
-  "conversationID": "si_u_a_u_b",
+  "conversationID": "si_u_a$u_b",
   "beginSeq": 1,
   "endSeq": 42,
   "order": 0
@@ -311,11 +311,11 @@ POST /group/get_group_member_list
 
 ```json
 POST /msg/get_conversations_has_read_and_max_seq
-{ "userID": "u_a", "conversationIDs": [ "si_u_a_u_b" ] }
+{ "userID": "u_a", "conversationIDs": [ "si_u_a$u_b" ] }
 ```
 
 ```json
-{ "conversationMaxReadSeq": { "si_u_a_u_b": { "maxSeq": 42, "hasReadSeq": 40 } } }
+{ "conversationMaxReadSeq": { "si_u_a$u_b": { "maxSeq": 42, "hasReadSeq": 40 } } }
 ```
 
 未读数由客户端用 `maxSeq - hasReadSeq` 计算，服务端不维护未读计数。

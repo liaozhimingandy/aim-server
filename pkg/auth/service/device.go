@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 
+	"aim/aim-server/pkg/accountnotify"
 	"aim/aim-server/pkg/common/storage/model"
 )
 
@@ -168,6 +169,18 @@ func (s *Service) RevokeDevice(ctx context.Context, userID, deviceID, reason str
 	}
 	s.kick(ctx, userID, map[int]struct{}{s.platformIDForDevice(device): {}})
 	s.notifyDeviceEvent(userID, "revoked", device)
+	// 设备被主动退出属于账号安全事件，按一次性事件（带撤销时刻）投递给「AIM 团队」。
+	s.notifyAccountEvent(accountnotify.Event{
+		EventID:    accountnotify.DeviceRevokedEventID(userID, device.DeviceID, s.now()),
+		Type:       accountnotify.EventDeviceRevoked,
+		UserID:     userID,
+		DeviceID:   device.DeviceID,
+		DeviceType: device.DeviceType,
+		DeviceName: device.DeviceName,
+		Platform:   device.Platform,
+		Source:     accountnotify.SourceAuthDevic,
+		OccurredAt: s.now(),
+	})
 	return nil
 }
 

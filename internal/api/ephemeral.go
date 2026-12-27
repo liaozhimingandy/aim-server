@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"aim/aim-server/pkg/common/convid"
 	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/rpcli"
@@ -84,20 +85,23 @@ func ephemeralCaller(c *gin.Context) string {
 
 // ephemeralSessionType 从会话 ID 前缀判断单聊/群聊，与 msg 层 fillSearchConversation 的约定一致。
 func ephemeralSessionType(conversationID string) int32 {
-	if strings.HasPrefix(conversationID, "sg_") {
+	if convid.IsGroup(conversationID) {
 		return constant.ReadGroupChatType
 	}
 	return constant.SingleChatType
 }
 
-// ephemeralSingleChatUsers 从 si_a_b 里取出两个用户 ID。
+// ephemeralSingleChatUsers 从 si_<a>.<b> 里取出两个用户 ID。
+//
+// AIM ID Standard 1.1：成员之间用 "$" 分隔，user_id 不会含 "$"，所以这里是
+// 无歧义切分。（1.0 用 "_" 拼接，与 user_id 的 "u_" 前缀撞车，曾导致单聊生命周期
+// 通知被发给 "u" 和 "<hex9>_u_<hex9>" 两个不存在的收件人。）
 func ephemeralSingleChatUsers(conversationID string) []string {
-	rest := strings.TrimPrefix(conversationID, "si_")
-	parts := strings.SplitN(rest, "_", 2)
-	if len(parts) != 2 {
+	a, b, ok := convid.SplitSingle(conversationID)
+	if !ok {
 		return nil
 	}
-	return parts
+	return []string{a, b}
 }
 
 // broadcastLifecycleEvent 用统一的瞬态通知把生命周期事件推给会话里所有在线设备。
@@ -149,7 +153,7 @@ func (e *EphemeralApi) broadcastLifecycleEvent(ctx context.Context, conversation
 		}
 	}
 	if ephemeralSessionType(conversationID) == constant.ReadGroupChatType {
-		send("", strings.TrimPrefix(conversationID, "sg_"), constant.ReadGroupChatType)
+		send("", convid.GroupIDOf(conversationID), constant.ReadGroupChatType)
 		return
 	}
 	for _, userID := range ephemeralSingleChatUsers(conversationID) {

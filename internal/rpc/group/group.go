@@ -176,11 +176,12 @@ func (s *groupServer) GenGroupID(ctx context.Context, groupID *string) error {
 			return err
 		}
 	}
-	// AIM ID Standard 1.0：群 ID 统一 UUIDv7（32 位小写十六进制）。
+	// AIM ID Standard 1.1：群 ID 统一 UUIDv7 并带 g_ 前缀（34 字符），
+	// 与 user_id 的 u_ 前缀对称，日志里一眼能分清是用户还是群。
 	// 旧实现是 MD5 前 8 位十六进制转十进制：32 位空间、纯数字、可枚举，能被暴力扫群。
 	// 改为 UUIDv7 后熵足够大，同时保留「已存在则重试」的防御性判断。
 	for i := 0; i < 5; i++ {
-		id := idgen.New()
+		id := idgen.NewWithPrefix("g_")
 		_, err := s.db.TakeGroup(ctx, id)
 		if err == nil {
 			continue

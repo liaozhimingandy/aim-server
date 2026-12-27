@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"aim/aim-server/pkg/common/convid"
 	"aim/aim-server/pkg/common/msgcontent"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/database/pg"
@@ -68,10 +69,10 @@ from im_message where server_msg_id = $1 limit 1`, messageID).
 // canAccess 校验操作人是否有权访问该消息所在会话。
 // 群聊查群成员表；单聊要求操作人是收发双方之一。
 func (r *ReactionApi) canAccess(ctx context.Context, uid string, m reactionMessage) (bool, error) {
-	if m.GroupID != "" || strings.HasPrefix(m.ConversationID, "sg_") {
+	if m.GroupID != "" || convid.IsGroup(m.ConversationID) {
 		groupID := m.GroupID
 		if groupID == "" {
-			groupID = strings.TrimPrefix(m.ConversationID, "sg_")
+			groupID = convid.GroupIDOf(m.ConversationID)
 		}
 		var exists bool
 		err := r.db.Pool.QueryRow(ctx, `select exists(select 1 from group_member where group_id = $1 and user_id = $2)`,
@@ -295,21 +296,19 @@ order by created_at asc`
 }
 
 func (r *ReactionApi) canAccessConversation(ctx context.Context, uid, conversationID string) (bool, error) {
-	if strings.HasPrefix(conversationID, "sg_") {
-		groupID := strings.TrimPrefix(conversationID, "sg_")
+	if convid.IsGroup(conversationID) {
+		groupID := convid.GroupIDOf(conversationID)
+		if groupID == "" {
+			return false, nil
+		}
 		var exists bool
 		err := r.db.Pool.QueryRow(ctx, `select exists(select 1 from group_member where group_id = $1 and user_id = $2)`,
 			groupID, uid).Scan(&exists)
 		return exists, err
 	}
-	if strings.HasPrefix(conversationID, "si_") {
-		rest := strings.TrimPrefix(conversationID, "si_")
-		for _, part := range strings.Split(rest, "_") {
-			if part == uid {
-				return true, nil
-			}
-		}
-		return false, nil
+	// 单聊：AIM ID Standard 1.1 用 "$" 分隔成员，可直接解析，不再按 "_" 盲切。
+	if a, b, ok := convid.SplitSingle(conversationID); ok {
+		return uid == a || uid == b, nil
 	}
 	// 通知会话等其它形态不允许通过 Reaction 接口探测。
 	return false, nil

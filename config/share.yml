@@ -13,6 +13,11 @@ rpcRegisterName:
 
 imAdminUserID: [ imAdmin ]
 
+# AIM 团队官方系统通知账号（迁移 0031 会写入 im_user，user_name = aim_team）。
+# 仅用于允许服务端以该身份向用户发送正式会话消息；不在 imAdminUserID 里，因此没有管理权限。
+# 置空字符串则关闭「账号事件自动通知」。
+aimTeamUserID: u_aim_team
+
 # 1: For Android, iOS, Windows, Mac, and web platforms, only one instance can be online at a time
 multiLogin:
   policy: 1
