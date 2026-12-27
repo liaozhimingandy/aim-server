@@ -76,11 +76,11 @@ func (w *webhookInt64) UnmarshalJSON(b []byte) error {
 // livekitWebhookEvent 是 LiveKit WebhookEvent 的最小解析视图（protojson 输出 camelCase）。
 // 未覆盖字段（roomEndReason / track 详情等）直接忽略，不影响幂等与状态机判定。
 type livekitWebhookEvent struct {
-	Event       string       `json:"event"`
-	ID          string       `json:"id"`
-	CreatedAt   webhookInt64 `json:"createdAt"`
-	NumDropped  webhookInt64 `json:"numDropped"`
-	Room        *struct {
+	Event      string       `json:"event"`
+	ID         string       `json:"id"`
+	CreatedAt  webhookInt64 `json:"createdAt"`
+	NumDropped webhookInt64 `json:"numDropped"`
+	Room       *struct {
 		Name string `json:"name"`
 		Sid  string `json:"sid"`
 	} `json:"room"`

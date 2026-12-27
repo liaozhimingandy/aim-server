@@ -17,8 +17,8 @@ package group
 import (
 	"context"
 
-	pbgroup "github.com/aim-im/aim-protocol/group"
 	"aim/aim-server/pkg/common/convert"
+	pbgroup "github.com/aim-im/aim-protocol/group"
 )
 
 // GetGroupInfoCache get group info from cache.

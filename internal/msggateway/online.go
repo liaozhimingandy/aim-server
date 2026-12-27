@@ -1,11 +1,11 @@
 package msggateway
 
 import (
+	"aim/aim-server/pkg/common/storage/cache/cachekey"
 	"context"
 	"crypto/md5"
 	"encoding/binary"
 	"fmt"
-	"aim/aim-server/pkg/common/storage/cache/cachekey"
 	pbuser "github.com/aim-im/aim-protocol/user"
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/mcontext"

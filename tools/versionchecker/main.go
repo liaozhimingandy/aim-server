@@ -20,8 +20,8 @@ import (
 	"os/exec"
 	"runtime"
 
-	"github.com/fatih/color"
 	"github.com/aim-im/aim-tools/utils/timeutil"
+	"github.com/fatih/color"
 )
 
 func ExecuteCommand(cmdName string, args ...string) (string, error) {

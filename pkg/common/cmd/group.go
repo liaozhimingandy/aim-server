@@ -36,14 +36,14 @@ func NewGroupRpcCmd() *GroupRpcCmd {
 	var groupConfig group.Config
 	ret := &GroupRpcCmd{groupConfig: &groupConfig}
 	ret.configMap = map[string]any{
-		AimRPCGroupCfgFileName: &groupConfig.RpcConfig,
-		RedisConfigFileName:       &groupConfig.RedisConfig,
-		PostgresConfigFileName:     &groupConfig.PostgresConfig,
-		ShareFileName:             &groupConfig.Share,
-		NotificationFileName:      &groupConfig.NotificationConfig,
-		WebhooksConfigFileName:    &groupConfig.WebhooksConfig,
-		LocalCacheConfigFileName:  &groupConfig.LocalCacheConfig,
-		DiscoveryConfigFilename:   &groupConfig.Discovery,
+		AimRPCGroupCfgFileName:   &groupConfig.RpcConfig,
+		RedisConfigFileName:      &groupConfig.RedisConfig,
+		PostgresConfigFileName:   &groupConfig.PostgresConfig,
+		ShareFileName:            &groupConfig.Share,
+		NotificationFileName:     &groupConfig.NotificationConfig,
+		WebhooksConfigFileName:   &groupConfig.WebhooksConfig,
+		LocalCacheConfigFileName: &groupConfig.LocalCacheConfig,
+		DiscoveryConfigFilename:  &groupConfig.Discovery,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)

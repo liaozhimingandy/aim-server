@@ -149,4 +149,3 @@ func (o *Option[A, B]) Build() (*B, error) {
 	}
 	return o.Resp(version, deleteIds, insertList, updateList, full), nil
 }
-

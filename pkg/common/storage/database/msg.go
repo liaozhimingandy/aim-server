@@ -18,8 +18,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/aim-im/aim-protocol/msg"
 	"aim/aim-server/pkg/common/storage/model"
+	"github.com/aim-im/aim-protocol/msg"
 )
 
 type Msg interface {

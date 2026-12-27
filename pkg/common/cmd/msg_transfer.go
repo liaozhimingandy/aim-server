@@ -35,12 +35,12 @@ func NewMsgTransferCmd() *MsgTransferCmd {
 	ret := &MsgTransferCmd{msgTransferConfig: &msgTransferConfig}
 	ret.configMap = map[string]any{
 		AimMsgTransferCfgFileName: &msgTransferConfig.MsgTransfer,
-		RedisConfigFileName:          &msgTransferConfig.RedisConfig,
-		PostgresConfigFileName:       &msgTransferConfig.PostgresConfig,
-		KafkaConfigFileName:          &msgTransferConfig.KafkaConfig,
-		ShareFileName:                &msgTransferConfig.Share,
-		WebhooksConfigFileName:       &msgTransferConfig.WebhooksConfig,
-		DiscoveryConfigFilename:      &msgTransferConfig.Discovery,
+		RedisConfigFileName:       &msgTransferConfig.RedisConfig,
+		PostgresConfigFileName:    &msgTransferConfig.PostgresConfig,
+		KafkaConfigFileName:       &msgTransferConfig.KafkaConfig,
+		ShareFileName:             &msgTransferConfig.Share,
+		WebhooksConfigFileName:    &msgTransferConfig.WebhooksConfig,
+		DiscoveryConfigFilename:   &msgTransferConfig.Discovery,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)

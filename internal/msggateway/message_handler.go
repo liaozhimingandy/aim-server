@@ -15,10 +15,10 @@
 package msggateway
 
 import (
-	"context"
-	"encoding/json"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/rpcli"
+	"context"
+	"encoding/json"
 	"sync"
 
 	"github.com/go-playground/validator/v10"

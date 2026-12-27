@@ -15,8 +15,8 @@
 package convert
 
 import (
-	"context"
 	"aim/aim-server/pkg/common/storage/model"
+	"context"
 
 	"github.com/aim-im/aim-protocol/sdkws"
 	sdk "github.com/aim-im/aim-protocol/sdkws"

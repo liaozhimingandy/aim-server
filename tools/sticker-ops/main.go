@@ -438,16 +438,16 @@ func keyFromLegacyURL(ctx context.Context, pool *pgxpool.Pool, store *stickersto
 // ---------------------------------------------------------------- check
 
 type checkResult struct {
-	OfficialRows     int      `json:"officialRows"`
-	OfficialMissing  int      `json:"officialMissing"`
-	OfficialUnbound  int      `json:"officialUnbound"`
-	ThumbsMissing    int      `json:"thumbnailsMissing"`
-	CustomRows       int      `json:"customRows"`
-	CustomMissing    int      `json:"customMissing"`
-	CustomUnbound    int      `json:"customUnbound"`
-	OrphanObjects    int      `json:"orphanObjects"`
-	OrphanSample     []string `json:"orphanSample,omitempty"`
-	ProblemSample    []string `json:"problemSample,omitempty"`
+	OfficialRows    int      `json:"officialRows"`
+	OfficialMissing int      `json:"officialMissing"`
+	OfficialUnbound int      `json:"officialUnbound"`
+	ThumbsMissing   int      `json:"thumbnailsMissing"`
+	CustomRows      int      `json:"customRows"`
+	CustomMissing   int      `json:"customMissing"`
+	CustomUnbound   int      `json:"customUnbound"`
+	OrphanObjects   int      `json:"orphanObjects"`
+	OrphanSample    []string `json:"orphanSample,omitempty"`
+	ProblemSample   []string `json:"problemSample,omitempty"`
 }
 
 func runCheck(ctx context.Context, store *stickerstore.Store, pool *pgxpool.Pool, opts options) error {
@@ -509,7 +509,6 @@ from im_sticker_custom_asset`)
 		}
 	}
 	crows.Close()
-
 
 	// Orphans: objects under sticker/ that no row points at.
 	for _, prefix := range []string{stickerstore.PrefixOfficial, stickerstore.PrefixCustom} {

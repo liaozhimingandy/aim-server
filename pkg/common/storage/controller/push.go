@@ -17,11 +17,11 @@ package controller
 import (
 	"context"
 
-	"github.com/aim-im/aim-protocol/push"
-	"github.com/aim-im/aim-protocol/sdkws"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/storage/cache"
 	"aim/aim-server/pkg/common/storage/kafka"
+	"github.com/aim-im/aim-protocol/push"
+	"github.com/aim-im/aim-protocol/sdkws"
 	"github.com/aim-im/aim-tools/log"
 )
 

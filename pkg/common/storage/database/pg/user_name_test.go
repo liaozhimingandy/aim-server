@@ -47,7 +47,7 @@ func TestUserNameStore(t *testing.T) {
 	}()
 
 	store := &UserStore{db: db}
-	nameA := "User" + suffix   // 首字符大写，验证规范化
+	nameA := "User" + suffix // 首字符大写，验证规范化
 	nameAlow := "user" + suffix
 
 	// 1) 设置成功

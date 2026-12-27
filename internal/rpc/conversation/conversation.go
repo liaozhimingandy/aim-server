@@ -23,11 +23,11 @@ import (
 
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/storage/cache/redis"
+	"aim/aim-server/pkg/common/storage/database/pg"
 	"aim/aim-server/pkg/common/storage/model"
 	dbModel "aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/localcache"
 	"aim/aim-server/pkg/msgprocessor"
-	"aim/aim-server/pkg/common/storage/database/pg"
 	"github.com/aim-im/aim-tools/db/redisutil"
 
 	"aim/aim-server/pkg/common/convert"
@@ -58,7 +58,7 @@ type conversationServer struct {
 type Config struct {
 	RpcConfig          config.Conversation
 	RedisConfig        config.Redis
-	PostgresConfig      config.Postgres
+	PostgresConfig     config.Postgres
 	NotificationConfig config.Notification
 	Share              config.Share
 	LocalCacheConfig   config.LocalCache

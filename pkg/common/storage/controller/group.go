@@ -24,8 +24,8 @@ import (
 	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/common/storage/model"
 
-	"github.com/aim-im/aim-protocol/constant"
 	"aim/aim-server/pkg/common/storage/cache"
+	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/db/pagination"
 	"github.com/aim-im/aim-tools/db/tx"
 	"github.com/aim-im/aim-tools/errs"

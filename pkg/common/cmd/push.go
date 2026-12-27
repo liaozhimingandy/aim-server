@@ -35,7 +35,7 @@ func NewPushRpcCmd() *PushRpcCmd {
 	var pushConfig push.Config
 	ret := &PushRpcCmd{pushConfig: &pushConfig}
 	ret.configMap = map[string]any{
-		AimPushCfgFileName:    &pushConfig.RpcConfig,
+		AimPushCfgFileName:       &pushConfig.RpcConfig,
 		RedisConfigFileName:      &pushConfig.RedisConfig,
 		KafkaConfigFileName:      &pushConfig.KafkaConfig,
 		ShareFileName:            &pushConfig.Share,

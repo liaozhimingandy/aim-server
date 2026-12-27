@@ -15,8 +15,8 @@
 package cache
 
 import (
-	"context"
 	"aim/aim-server/pkg/common/storage/model"
+	"context"
 )
 
 type MsgCache interface {

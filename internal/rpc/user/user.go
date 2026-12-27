@@ -27,28 +27,28 @@ import (
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/storage/cache"
 	"aim/aim-server/pkg/common/storage/cache/redis"
+	"aim/aim-server/pkg/common/storage/database/pg"
 	tablerelation "aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/common/webhook"
 	"aim/aim-server/pkg/localcache"
 	"aim/aim-server/pkg/rpcli"
 	"github.com/aim-im/aim-protocol/group"
 	friendpb "github.com/aim-im/aim-protocol/relation"
-	"aim/aim-server/pkg/common/storage/database/pg"
 	"github.com/aim-im/aim-tools/db/redisutil"
 
 	"aim/aim-server/pkg/authverify"
-	"aim/aim-server/pkg/common/storage/database"
-	"aim/aim-server/pkg/common/username"
-	"github.com/aim-im/aim-tools/mcontext"
 	"aim/aim-server/pkg/common/convert"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/controller"
+	"aim/aim-server/pkg/common/storage/database"
+	"aim/aim-server/pkg/common/username"
 	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-protocol/sdkws"
 	pbuser "github.com/aim-im/aim-protocol/user"
 	"github.com/aim-im/aim-tools/db/pagination"
 	registry "github.com/aim-im/aim-tools/discovery"
 	"github.com/aim-im/aim-tools/errs"
+	"github.com/aim-im/aim-tools/mcontext"
 	"github.com/aim-im/aim-tools/utils/datautil"
 	"google.golang.org/grpc"
 )
@@ -69,7 +69,7 @@ type userServer struct {
 type Config struct {
 	RpcConfig          config.User
 	RedisConfig        config.Redis
-	PostgresConfig      config.Postgres
+	PostgresConfig     config.Postgres
 	KafkaConfig        config.Kafka
 	NotificationConfig config.Notification
 	Share              config.Share
@@ -686,6 +686,7 @@ func (s *userServer) SortQuery(ctx context.Context, req *pbuser.SortQueryReq) (*
 	}
 	return &pbuser.SortQueryResp{Users: convert.UsersDB2Pb(users)}, nil
 }
+
 // ---------- 公开用户名（user_name）----------
 //
 // 安全约定：

@@ -13,9 +13,9 @@ const (
 	groupStatusDismissed = 2 // constant.GroupStatusDismissed
 	groupStatusMuted     = 3 // constant.GroupStatusMuted
 
-	groupRoleOwner   = 100 // constant.GroupOwner
-	groupRoleAdmin   = 60  // constant.GroupAdmin
-	groupRoleOrdinary = 20 // constant.GroupOrdinaryUsers
+	groupRoleOwner    = 100 // constant.GroupOwner
+	groupRoleAdmin    = 60  // constant.GroupAdmin
+	groupRoleOrdinary = 20  // constant.GroupOrdinaryUsers
 )
 
 var errGroupNotFound = errors.New("group not found")

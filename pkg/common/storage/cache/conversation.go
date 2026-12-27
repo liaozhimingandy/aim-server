@@ -15,8 +15,8 @@
 package cache
 
 import (
-	"context"
 	relationtb "aim/aim-server/pkg/common/storage/model"
+	"context"
 )
 
 // arg fn will exec when no data in msgCache.

@@ -15,8 +15,8 @@
 package dummy
 
 import (
-	"context"
 	"aim/aim-server/internal/push/offlinepush/options"
+	"context"
 	"github.com/aim-im/aim-tools/log"
 	"sync/atomic"
 )

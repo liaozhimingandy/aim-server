@@ -40,11 +40,11 @@ func TestValidateLiveKitClientURL(t *testing.T) {
 // TestRTCValidateSecurityRejectsHTTPURL 确认 RTC 启用时启动阶段就会拒绝非 ws/wss 地址。
 func TestRTCValidateSecurityRejectsHTTPURL(t *testing.T) {
 	r := &RTC{
-		Enable:            true,
-		LiveKitURL:        "http://192.168.0.5:10005",
-		LiveKitAPIKey:     "devkey",
-		LiveKitAPISecret:  "secret",
-		TokenTTLSeconds:   600,
+		Enable:           true,
+		LiveKitURL:       "http://192.168.0.5:10005",
+		LiveKitAPIKey:    "devkey",
+		LiveKitAPISecret: "secret",
+		TokenTTLSeconds:  600,
 	}
 	if err := r.ValidateSecurity(); err == nil {
 		t.Fatal("http 形式的 livekitURL 必须在启动阶段被拒绝")

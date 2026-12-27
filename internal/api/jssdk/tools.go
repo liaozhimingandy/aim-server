@@ -2,11 +2,11 @@ package jssdk
 
 import (
 	"context"
-	"github.com/gin-gonic/gin"
 	"github.com/aim-im/aim-tools/a2r"
 	"github.com/aim-im/aim-tools/apiresp"
 	"github.com/aim-im/aim-tools/checker"
 	"github.com/aim-im/aim-tools/errs"
+	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"io"

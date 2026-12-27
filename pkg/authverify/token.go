@@ -18,10 +18,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/golang-jwt/jwt/v4"
 	"aim/aim-server/pkg/common/servererrs"
 	"github.com/aim-im/aim-tools/mcontext"
 	"github.com/aim-im/aim-tools/utils/datautil"
+	"github.com/golang-jwt/jwt/v4"
 )
 
 func Secret(secret string) jwt.Keyfunc {

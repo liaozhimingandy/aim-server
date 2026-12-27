@@ -25,7 +25,7 @@ func printLinks() {
 	blue := color.New(color.FgBlue).SprintFunc()
 	fmt.Printf("AIM GitHub: %s\n", blue("https://github.com/liaozhimingandy/aim-server"))
 	fmt.Printf("AIM Server: %s\n", blue("https://github.com/liaozhimingandy/aim-server"))
-	
+
 }
 
 func main() {

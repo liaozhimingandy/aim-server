@@ -18,8 +18,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/aim-im/aim-protocol/group"
 	"aim/aim-server/pkg/authverify"
+	"github.com/aim-im/aim-protocol/group"
 	"github.com/aim-im/aim-tools/errs"
 )
 

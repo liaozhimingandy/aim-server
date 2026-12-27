@@ -37,21 +37,21 @@ const (
 // reserved 是禁止注册的保留用户名（小写）。
 // 目的：防止冒充官方/系统账号，避免"aim_admin"这类钓鱼号。
 var reserved = map[string]struct{}{
-	"admin":        {},
+	"admin":         {},
 	"administrator": {},
-	"aim":          {},
-	"aimadmin":     {},
-	"aimsupport":   {},
-	"help":         {},
-	"official":     {},
-	"root":         {},
-	"support":      {},
-	"system":       {},
-	"service":      {},
-	"security":     {},
-	"team":         {},
-	"notice":       {},
-	"notification": {},
+	"aim":           {},
+	"aimadmin":      {},
+	"aimsupport":    {},
+	"help":          {},
+	"official":      {},
+	"root":          {},
+	"support":       {},
+	"system":        {},
+	"service":       {},
+	"security":      {},
+	"team":          {},
+	"notice":        {},
+	"notification":  {},
 }
 
 // Normalize 返回规范化后的用户名（ASCII 小写）。

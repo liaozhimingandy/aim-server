@@ -26,7 +26,6 @@ import (
 
 	"aim/aim-server/pkg/authverify"
 
-	"github.com/google/uuid"
 	"aim/aim-server/pkg/common/servererrs"
 	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/common/storage/model"
@@ -37,6 +36,7 @@ import (
 	"github.com/aim-im/aim-tools/s3"
 	"github.com/aim-im/aim-tools/s3/cont"
 	"github.com/aim-im/aim-tools/utils/datautil"
+	"github.com/google/uuid"
 )
 
 func (t *thirdServer) PartLimit(ctx context.Context, req *third.PartLimitReq) (*third.PartLimitResp, error) {

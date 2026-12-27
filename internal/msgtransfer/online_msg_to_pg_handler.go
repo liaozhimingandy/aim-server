@@ -21,12 +21,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IBM/sarama"
-	pbmsg "github.com/aim-im/aim-protocol/msg"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/prommetrics"
 	"aim/aim-server/pkg/common/storage/controller"
 	"aim/aim-server/pkg/common/storage/kafka"
+	"github.com/IBM/sarama"
+	pbmsg "github.com/aim-im/aim-protocol/msg"
 	"github.com/aim-im/aim-tools/log"
 	"google.golang.org/protobuf/proto"
 )

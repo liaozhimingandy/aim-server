@@ -1,8 +1,8 @@
 package cache
 
 import (
-	"context"
 	"aim/aim-server/pkg/common/storage/database"
+	"context"
 )
 
 type SeqConversationCache interface {

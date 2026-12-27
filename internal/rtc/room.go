@@ -182,4 +182,3 @@ func (s *Service) removeParticipantAsync(room, identity string) {
 		_ = s.RemoveParticipant(ctx, room, identity)
 	}()
 }
-

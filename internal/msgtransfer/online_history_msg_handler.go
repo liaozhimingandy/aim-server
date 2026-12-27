@@ -31,14 +31,14 @@ import (
 
 	"aim/aim-server/pkg/common/prommetrics"
 
-	"github.com/IBM/sarama"
-	"github.com/aim-im/aim-protocol/constant"
-	pbconv "github.com/aim-im/aim-protocol/conversation"
-	"github.com/aim-im/aim-protocol/sdkws"
 	"aim/aim-server/pkg/common/storage/controller"
 	"aim/aim-server/pkg/common/storage/kafka"
 	"aim/aim-server/pkg/msgprocessor"
 	"aim/aim-server/pkg/tools/batcher"
+	"github.com/IBM/sarama"
+	"github.com/aim-im/aim-protocol/constant"
+	pbconv "github.com/aim-im/aim-protocol/conversation"
+	"github.com/aim-im/aim-protocol/sdkws"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/mcontext"

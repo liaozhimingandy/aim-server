@@ -70,13 +70,13 @@ type ObjectStorage struct {
 // 统一支持 Host/Port/Database/Username/Password/SSLMode/连接池参数，
 // 凭据通过环境变量或配置文件注入，不在代码中硬编码。
 type Postgres struct {
-	Enable          bool   `mapstructure:"enable"`
-	Host            string `mapstructure:"host"`
-	Port            int    `mapstructure:"port"`
-	Database        string `mapstructure:"database"`
-	Username        string `mapstructure:"username"`
-	Password        string `mapstructure:"password"`
-	SSLMode         string `mapstructure:"sslMode"`
+	Enable   bool   `mapstructure:"enable"`
+	Host     string `mapstructure:"host"`
+	Port     int    `mapstructure:"port"`
+	Database string `mapstructure:"database"`
+	Username string `mapstructure:"username"`
+	Password string `mapstructure:"password"`
+	SSLMode  string `mapstructure:"sslMode"`
 	// SSLRootCert 是数据库服务端 CA 证书路径，配置后 DSN 会带上 sslrootcert，
 	// 使 sslmode=verify-full 能真正校验服务端身份与域名，而不是只加密不验身。
 	SSLRootCert     string `mapstructure:"sslRootCert"`

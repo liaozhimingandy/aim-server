@@ -15,8 +15,8 @@
 package msg
 
 import (
-	"github.com/aim-im/aim-protocol/msg"
 	"aim/aim-server/pkg/common/storage/database"
+	"github.com/aim-im/aim-protocol/msg"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/redis/go-redis/v9"
 )

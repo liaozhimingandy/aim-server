@@ -35,7 +35,7 @@ func NewMsgRpcCmd() *MsgRpcCmd {
 	var msgConfig msg.Config
 	ret := &MsgRpcCmd{msgConfig: &msgConfig}
 	ret.configMap = map[string]any{
-		AimRPCMsgCfgFileName:  &msgConfig.RpcConfig,
+		AimRPCMsgCfgFileName:     &msgConfig.RpcConfig,
 		RedisConfigFileName:      &msgConfig.RedisConfig,
 		PostgresConfigFileName:   &msgConfig.PostgresConfig,
 		KafkaConfigFileName:      &msgConfig.KafkaConfig,

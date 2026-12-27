@@ -36,12 +36,12 @@ func NewConversationRpcCmd() *ConversationRpcCmd {
 	ret := &ConversationRpcCmd{conversationConfig: &conversationConfig}
 	ret.configMap = map[string]any{
 		AimRPCConversationCfgFileName: &conversationConfig.RpcConfig,
-		RedisConfigFileName:              &conversationConfig.RedisConfig,
-		PostgresConfigFileName:            &conversationConfig.PostgresConfig,
-		ShareFileName:                    &conversationConfig.Share,
-		NotificationFileName:             &conversationConfig.NotificationConfig,
-		LocalCacheConfigFileName:         &conversationConfig.LocalCacheConfig,
-		DiscoveryConfigFilename:          &conversationConfig.Discovery,
+		RedisConfigFileName:           &conversationConfig.RedisConfig,
+		PostgresConfigFileName:        &conversationConfig.PostgresConfig,
+		ShareFileName:                 &conversationConfig.Share,
+		NotificationFileName:          &conversationConfig.NotificationConfig,
+		LocalCacheConfigFileName:      &conversationConfig.LocalCacheConfig,
+		DiscoveryConfigFilename:       &conversationConfig.Discovery,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)

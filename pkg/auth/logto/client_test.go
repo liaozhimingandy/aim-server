@@ -38,14 +38,14 @@ func newTestIssuer(t *testing.T) *testIssuer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/oidc/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer":                  ti.server.URL + "/oidc",
-			"authorization_endpoint":  ti.server.URL + "/oidc/auth",
-			"token_endpoint":          ti.server.URL + "/oidc/token",
-			"userinfo_endpoint":       ti.server.URL + "/oidc/me",
-			"jwks_uri":                ti.server.URL + "/oidc/jwks",
-			"end_session_endpoint":    ti.server.URL + "/oidc/session/end",
-			"code_challenge_methods":  []string{"S256"},
-			"id_token_signing_algs":   []string{"RS256"},
+			"issuer":                   ti.server.URL + "/oidc",
+			"authorization_endpoint":   ti.server.URL + "/oidc/auth",
+			"token_endpoint":           ti.server.URL + "/oidc/token",
+			"userinfo_endpoint":        ti.server.URL + "/oidc/me",
+			"jwks_uri":                 ti.server.URL + "/oidc/jwks",
+			"end_session_endpoint":     ti.server.URL + "/oidc/session/end",
+			"code_challenge_methods":   []string{"S256"},
+			"id_token_signing_algs":    []string{"RS256"},
 			"response_modes_supported": []string{"query"},
 		})
 	})

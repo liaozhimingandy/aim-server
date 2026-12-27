@@ -34,12 +34,12 @@ func NewApiCmd() *ApiCmd {
 	var apiConfig api.Config
 	ret := &ApiCmd{apiConfig: &apiConfig}
 	ret.configMap = map[string]any{
-		AimAPICfgFileName:       &apiConfig.API,
-		ShareFileName:           &apiConfig.Share,
-		DiscoveryConfigFilename: &apiConfig.Discovery,
-		PostgresConfigFileName:  &apiConfig.Postgres,
-		RedisConfigFileName:     &apiConfig.Redis,
-		AimRTCCfgFileName:       &apiConfig.RTC,
+		AimAPICfgFileName:           &apiConfig.API,
+		ShareFileName:               &apiConfig.Share,
+		DiscoveryConfigFilename:     &apiConfig.Discovery,
+		PostgresConfigFileName:      &apiConfig.Postgres,
+		RedisConfigFileName:         &apiConfig.Redis,
+		AimRTCCfgFileName:           &apiConfig.RTC,
 		ObjectStorageConfigFileName: &apiConfig.ObjectStorage,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))

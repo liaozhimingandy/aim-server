@@ -31,7 +31,6 @@ func execBatch(ctx context.Context, s batchSender, batch *pgx.Batch) error {
 	return nil
 }
 
-
 // buildSet 把 map 转换成 SQL SET 片段，键必须在允许列表内。
 // 返回的占位符从 $1 开始，调用方自行追加 where 参数。
 func buildSet(args map[string]any, allowed map[string]bool) ([]string, []any, error) {

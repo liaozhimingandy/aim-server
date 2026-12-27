@@ -21,9 +21,9 @@ import (
 	"aim/aim-server/pkg/common/storage/database"
 	relationtb "aim/aim-server/pkg/common/storage/model"
 
-	"github.com/aim-im/aim-protocol/constant"
 	"aim/aim-server/pkg/common/storage/cache"
 	"aim/aim-server/pkg/msgprocessor"
+	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/db/pagination"
 	"github.com/aim-im/aim-tools/db/tx"
 	"github.com/aim-im/aim-tools/log"

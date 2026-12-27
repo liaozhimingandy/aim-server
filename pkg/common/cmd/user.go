@@ -35,9 +35,9 @@ func NewUserRpcCmd() *UserRpcCmd {
 	var userConfig user.Config
 	ret := &UserRpcCmd{userConfig: &userConfig}
 	ret.configMap = map[string]any{
-		AimRPCUserCfgFileName: &userConfig.RpcConfig,
+		AimRPCUserCfgFileName:    &userConfig.RpcConfig,
 		RedisConfigFileName:      &userConfig.RedisConfig,
-		PostgresConfigFileName:    &userConfig.PostgresConfig,
+		PostgresConfigFileName:   &userConfig.PostgresConfig,
 		KafkaConfigFileName:      &userConfig.KafkaConfig,
 		ShareFileName:            &userConfig.Share,
 		NotificationFileName:     &userConfig.NotificationConfig,

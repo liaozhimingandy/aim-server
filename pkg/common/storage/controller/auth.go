@@ -3,11 +3,11 @@ package controller
 import (
 	"context"
 
-	"github.com/aim-im/aim-protocol/constant"
 	"aim/aim-server/pkg/authverify"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/storage/cache"
 	"aim/aim-server/pkg/common/storage/cache/cachekey"
+	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/log"
 	"github.com/aim-im/aim-tools/tokenverify"

@@ -35,14 +35,14 @@ func NewFriendRpcCmd() *FriendRpcCmd {
 	var relationConfig relation.Config
 	ret := &FriendRpcCmd{relationConfig: &relationConfig}
 	ret.configMap = map[string]any{
-		AimRPCFriendCfgFileName: &relationConfig.RpcConfig,
-		RedisConfigFileName:        &relationConfig.RedisConfig,
-		PostgresConfigFileName:      &relationConfig.PostgresConfig,
-		ShareFileName:              &relationConfig.Share,
-		NotificationFileName:       &relationConfig.NotificationConfig,
-		WebhooksConfigFileName:     &relationConfig.WebhooksConfig,
-		LocalCacheConfigFileName:   &relationConfig.LocalCacheConfig,
-		DiscoveryConfigFilename:    &relationConfig.Discovery,
+		AimRPCFriendCfgFileName:  &relationConfig.RpcConfig,
+		RedisConfigFileName:      &relationConfig.RedisConfig,
+		PostgresConfigFileName:   &relationConfig.PostgresConfig,
+		ShareFileName:            &relationConfig.Share,
+		NotificationFileName:     &relationConfig.NotificationConfig,
+		WebhooksConfigFileName:   &relationConfig.WebhooksConfig,
+		LocalCacheConfigFileName: &relationConfig.LocalCacheConfig,
+		DiscoveryConfigFilename:  &relationConfig.Discovery,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)

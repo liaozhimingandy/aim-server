@@ -24,12 +24,12 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/aim-im/aim-protocol/third"
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/storage/cache/redis"
 	"aim/aim-server/pkg/common/storage/controller"
 	"aim/aim-server/pkg/common/storage/database/pg"
 	"aim/aim-server/pkg/localcache"
+	"github.com/aim-im/aim-protocol/third"
 	"github.com/aim-im/aim-tools/db/redisutil"
 	"github.com/aim-im/aim-tools/discovery"
 	"github.com/aim-im/aim-tools/s3"

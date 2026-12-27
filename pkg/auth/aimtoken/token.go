@@ -19,7 +19,7 @@ import (
 // Issue 常量：令牌归属与受众，避免 AIM Token 被当成别的系统的令牌使用。
 const (
 	IssuerName = "aim-server"
-	Aud    = "aim-im"
+	Aud        = "aim-im"
 
 	// TokenTypeAccess 明确令牌类型，便于将来区分其它用途的 AIM 令牌。
 	TokenTypeAccess = "access"

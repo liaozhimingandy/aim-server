@@ -18,8 +18,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/aim-im/aim-protocol/constant"
 	"aim/aim-server/pkg/msgprocessor"
+	"github.com/aim-im/aim-protocol/constant"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/aim-im/aim-tools/field"
 	"gopkg.in/yaml.v3"

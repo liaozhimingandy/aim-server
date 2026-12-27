@@ -15,8 +15,8 @@
 package group
 
 import (
-	"context"
 	relationtb "aim/aim-server/pkg/common/storage/model"
+	"context"
 )
 
 func (s *groupServer) PopulateGroupMember(ctx context.Context, members ...*relationtb.GroupMember) error {

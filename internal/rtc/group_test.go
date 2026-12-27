@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aim-im/aim-protocol/constant"
 	"aim/aim-server/pkg/common/config"
+	"github.com/aim-im/aim-protocol/constant"
 )
 
 func TestRTCLimitsDefaultsAndHardCap(t *testing.T) {

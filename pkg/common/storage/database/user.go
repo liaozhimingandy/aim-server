@@ -15,9 +15,9 @@
 package database
 
 import (
+	"aim/aim-server/pkg/common/storage/model"
 	"context"
 	"github.com/aim-im/aim-protocol/user"
-	"aim/aim-server/pkg/common/storage/model"
 	"github.com/aim-im/aim-tools/db/pagination"
 	"time"
 )

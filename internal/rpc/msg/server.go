@@ -68,10 +68,10 @@ type msgServer struct {
 	msgNotificationSender  *MsgNotificationSender           // RPC client for sending msg notifications.
 	config                 *Config                          // Global configuration settings.
 	// EphemeralDB 是阅后即焚的生命周期存储：发送时写快照、阅读时算 expire_at、到期时清正文。
-	EphemeralDB            database.Ephemeral
-	webhookClient          *webhook.Client
-	conversationClient     *rpcli.ConversationClient
-	privacyClient          *rpcli.PrivacyClient
+	EphemeralDB        database.Ephemeral
+	webhookClient      *webhook.Client
+	conversationClient *rpcli.ConversationClient
+	privacyClient      *rpcli.PrivacyClient
 }
 
 func (m *msgServer) addInterceptorHandler(interceptorFunc ...MessageInterceptorFunc) {
@@ -151,4 +151,3 @@ func (m *msgServer) conversationAndGetRecvID(conversation *conversation.Conversa
 	}
 	return ""
 }
-

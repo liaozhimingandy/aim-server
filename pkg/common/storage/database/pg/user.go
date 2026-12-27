@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aim-im/aim-protocol/user"
 	"aim/aim-server/pkg/common/storage/database"
 	"aim/aim-server/pkg/common/storage/model"
+	"github.com/aim-im/aim-protocol/user"
 	"github.com/aim-im/aim-tools/db/pagination"
 	"github.com/aim-im/aim-tools/errs"
 	"github.com/jackc/pgx/v5"

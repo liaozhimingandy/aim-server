@@ -24,10 +24,10 @@ import (
 
 	"aim/aim-server/pkg/common/config"
 	"aim/aim-server/pkg/common/storage/cache/redis"
+	"aim/aim-server/pkg/common/storage/database/pg"
 	"aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/common/webhook"
 	"aim/aim-server/pkg/localcache"
-	"aim/aim-server/pkg/common/storage/database/pg"
 	"github.com/aim-im/aim-tools/db/redisutil"
 
 	"aim/aim-server/pkg/authverify"
@@ -57,8 +57,8 @@ type friendServer struct {
 }
 
 type Config struct {
-	RpcConfig     config.Friend
-	RedisConfig   config.Redis
+	RpcConfig      config.Friend
+	RedisConfig    config.Redis
 	PostgresConfig config.Postgres
 	// ZookeeperConfig    config.ZooKeeper
 	NotificationConfig config.Notification
@@ -114,8 +114,8 @@ func Start(ctx context.Context, config *Config, client discovery.SvcDiscoveryReg
 
 	// Register Friend server with refactored MongoDB and Redis integrations
 	relation.RegisterFriendServer(server, &friendServer{
-		db:            database,
-		blackDatabase: blackDatabase,
+		db:                 database,
+		blackDatabase:      blackDatabase,
 		notificationSender: notificationSender,
 		RegisterCenter:     client,
 		config:             config,

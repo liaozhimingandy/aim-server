@@ -15,8 +15,8 @@
 package group
 
 import (
-	"github.com/aim-im/aim-protocol/sdkws"
 	"aim/aim-server/pkg/common/storage/model"
+	"github.com/aim-im/aim-protocol/sdkws"
 )
 
 func (s *groupServer) groupDB2PB(group *model.Group, ownerUserID string, memberCount uint32) *sdkws.GroupInfo {

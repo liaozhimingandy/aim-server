@@ -1,8 +1,8 @@
 package msg
 
 import (
-	"context"
 	"aim/aim-server/pkg/authverify"
+	"context"
 	"github.com/aim-im/aim-protocol/msg"
 	"github.com/aim-im/aim-tools/log"
 	"strings"

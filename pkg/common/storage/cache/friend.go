@@ -15,8 +15,8 @@
 package cache
 
 import (
-	"context"
 	relationtb "aim/aim-server/pkg/common/storage/model"
+	"context"
 )
 
 // FriendCache is an interface for caching friend-related data.
