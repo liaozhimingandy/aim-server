@@ -191,7 +191,10 @@ func (f *FriendNotificationSender) FriendApplicationAgreedNotification(ctx conte
 		HandleMsg: req.HandleMsg,
 		Request:   request,
 	}
+	// 申请人收到同意结果；同意方的其他在线端也收到同一条同意通知并触发好友增量同步，
+	// 否则在 Web/桌面端同意好友申请后，同一账号的手机端通讯录不会实时出现新好友。
 	f.Notification(ctx, req.ToUserID, req.FromUserID, constant.FriendApplicationApprovedNotification, &tips)
+	f.Notification(ctx, req.FromUserID, req.ToUserID, constant.FriendApplicationApprovedNotification, &tips)
 }
 
 func (f *FriendNotificationSender) FriendApplicationRefusedNotification(ctx context.Context, req *relation.RespondFriendApplyReq) {

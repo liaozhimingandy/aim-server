@@ -215,7 +215,7 @@ iosPush:
   pushSound: "${PUSH_IOS_PUSHSOUND:-xxx}"
   badgeCount: true
   production: ${PUSH_IOS_PRODUCTION:-false}
-fullUserCache: true
+fullUserCache: ${PUSH_FULL_USER_CACHE:-false}
 EOF
 
 cat > "$CONFIG_DIR/share.yml" <<EOF
@@ -233,6 +233,7 @@ rpcRegisterName:
   qr: qr
 
 imAdminUserID: [ "${IM_ADMIN_USER_ID:-imAdmin}" ]
+aimTeamUserID: "${AIM_TEAM_USER_ID:-u_aim_team}"
 
 multiLogin:
   policy: 1
