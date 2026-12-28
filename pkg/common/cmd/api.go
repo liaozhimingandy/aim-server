@@ -41,6 +41,7 @@ func NewApiCmd() *ApiCmd {
 		RedisConfigFileName:         &apiConfig.Redis,
 		AimRTCCfgFileName:           &apiConfig.RTC,
 		ObjectStorageConfigFileName: &apiConfig.ObjectStorage,
+		AimPushCfgFileName:          &apiConfig.Push,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)
@@ -55,5 +56,7 @@ func (a *ApiCmd) Exec() error {
 }
 
 func (a *ApiCmd) runE() error {
+	// 官方账号广播推送复用 AIM 既有离线推送配置（aim-push.yml + 同目录的 FCM 凭据）。
+	a.apiConfig.FcmConfigPath = a.ConfigPath()
 	return api.Start(a.ctx, a.Index(), a.apiConfig)
 }

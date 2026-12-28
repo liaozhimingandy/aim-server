@@ -306,6 +306,61 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 		stickerGroup.GET("/file/*path", stickerAPI.File)
 	}
 
+	// 官方账号平台（Official Accounts）：身份/认证/成员/关注/内容/广播/私聊/审计。
+	// 判权统一在 pkg/officialaccount.Authorize 内完成（角色 + 能力 + 账号状态）。
+	{
+		officialAPI := NewOfficialAccountApi(ctx, config, client)
+		og := r.Group("/official")
+		og.POST("/accounts", officialAPI.ListAccounts)
+		og.POST("/account/detail", officialAPI.AccountDetail)
+		og.POST("/account/resolve", officialAPI.ResolveIdentity)
+		og.POST("/account/create", officialAPI.CreateAccount)
+		og.POST("/account/update", officialAPI.UpdateAccount)
+		og.POST("/account/follow", officialAPI.Follow)
+		og.POST("/account/unfollow", officialAPI.Unfollow)
+		og.POST("/account/notify", officialAPI.UpdateNotifyPolicy)
+		og.POST("/account/following", officialAPI.ListFollowed)
+		og.POST("/account/open_chat", officialAPI.OpenConversation)
+		og.POST("/account/message/send", officialAPI.SendOfficialMessage)
+
+		og.POST("/account/verify/apply", officialAPI.ApplyVerification)
+		og.POST("/account/verify/info", officialAPI.VerificationInfo)
+		og.POST("/account/verify/history", officialAPI.VerificationHistory)
+
+		og.POST("/account/members", officialAPI.ListMembers)
+		og.POST("/account/member/add", officialAPI.AddMember)
+		og.POST("/account/member/update", officialAPI.UpdateMember)
+		og.POST("/account/member/remove", officialAPI.RemoveMember)
+		og.POST("/account/member/transfer", officialAPI.TransferOwner)
+		og.POST("/account/audit", officialAPI.ListAuditLogs)
+
+		og.POST("/post/create", officialAPI.CreatePost)
+		og.POST("/post/update", officialAPI.UpdatePost)
+		og.POST("/post/publish", officialAPI.PublishPost)
+		og.POST("/post/withdraw", officialAPI.WithdrawPost)
+		og.POST("/post/delete", officialAPI.DeletePost)
+		og.POST("/post/list", officialAPI.ListPosts)
+		og.POST("/post/detail", officialAPI.PostDetail)
+		og.POST("/post/report", officialAPI.ReportPost)
+		og.POST("/post/schedule", officialAPI.SchedulePost)
+		og.POST("/post/cancel_schedule", officialAPI.CancelScheduledPost)
+		og.POST("/feed", officialAPI.Feed)
+
+		og.POST("/broadcast/create", officialAPI.CreateBroadcast)
+		og.POST("/broadcast/preview", officialAPI.PreviewBroadcast)
+		og.POST("/broadcast/start", officialAPI.StartBroadcast)
+		og.POST("/broadcast/cancel", officialAPI.CancelBroadcast)
+		og.POST("/broadcast/list", officialAPI.ListBroadcasts)
+
+		og.POST("/admin/verify/list", officialAPI.AdminListVerifications)
+		og.POST("/admin/verify/review", officialAPI.AdminReviewVerification)
+		og.POST("/admin/account/action", officialAPI.AdminAccountAction)
+		og.POST("/admin/reports", officialAPI.AdminListReports)
+		og.POST("/admin/report/handle", officialAPI.AdminHandleReport)
+		og.POST("/admin/posts", officialAPI.AdminListPosts)
+		og.POST("/admin/post/review", officialAPI.AdminReviewPost)
+	}
+
 	// 消息回应（Reaction）：独立实体存储，不进聊天记录、不占会话 seq、不计未读。
 	{
 		reactionAPI := NewReactionApi(ctx, config)
@@ -482,6 +537,9 @@ func newGinRouter(ctx context.Context, client discovery.SvcDiscoveryRegistry, co
 
 	{
 		statisticsGroup := r.Group("/statistics")
+		// 平台级运营指标属于敏感数据：必须先拿到有效 token，再确认是管理员。
+		// 修复前这 4 个接口既不要 token 也不判管理员，任何人都能拉全站注册量/活跃数。
+		statisticsGroup.Use(ginAdminAuth(rpcli.NewAuthClient(authConn)), ginRequireAdmin(config.Share.IMAdminUserID))
 		statisticsGroup.POST("/user/register", u.UserRegisterCount)
 		statisticsGroup.POST("/user/active", m.GetActiveUser)
 		statisticsGroup.POST("/group/create", g.GroupCreateCount)

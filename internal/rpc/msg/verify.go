@@ -119,6 +119,34 @@ func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgRe
 			return servererrs.ErrNoPermission.WrapMsg(
 				"notification content type is reserved for server", "contentType", data.MsgData.ContentType)
 		}
+		// 官方账号（Official Accounts）：官方账号与用户之间不是好友关系，但必须能私聊。
+		//   - 用户发给官方账号的传输身份：放行（继续走黑名单校验，用户仍可拉黑官方账号）。
+		//   - 官方账号发给用户：只放行服务端代发（MsgFrom=SysMsgType），
+		//     客户端即使知道 im_user_id 也无法伪造官方身份发消息。
+		if m.officialAccounts != nil {
+			senderOfficial := m.officialAccounts.IsOfficialIMUser(ctx, data.MsgData.SendID)
+			recvOfficial := m.officialAccounts.IsOfficialIMUser(ctx, data.MsgData.RecvID)
+			if recvOfficial && !senderOfficial {
+				black, err := m.FriendLocalCache.IsBlack(ctx, data.MsgData.SendID, data.MsgData.RecvID)
+				if err != nil {
+					return err
+				}
+				if black {
+					return servererrs.ErrBlockedByPeer.Wrap()
+				}
+				return nil
+			}
+			if senderOfficial && isServerGeneratedMsg(data.MsgData) {
+				black, err := m.FriendLocalCache.IsBlack(ctx, data.MsgData.SendID, data.MsgData.RecvID)
+				if err != nil {
+					return err
+				}
+				if black {
+					return servererrs.ErrBlockedByPeer.Wrap()
+				}
+				return nil
+			}
+		}
 		if err := m.webhookBeforeSendSingleMsg(ctx, &m.config.WebhooksConfig.BeforeSendSingleMsg, data); err != nil {
 			return err
 		}

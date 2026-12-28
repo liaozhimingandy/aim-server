@@ -30,6 +30,9 @@ var (
 
 	ErrUserIDNotFound   = errs.NewCodeError(UserIDNotFoundError, "UserIDNotFoundError")
 	ErrAccountDisabled  = errs.NewCodeError(AccountDisabledError, "AccountDisabledError")
+	ErrOfficialInvalidArgument = errs.NewCodeError(OfficialInvalidArgumentError, "OfficialInvalidArgumentError")
+	ErrOfficialRateLimited     = errs.NewCodeError(OfficialRateLimitedError, "OfficialRateLimitedError")
+	ErrOfficialModeration      = errs.NewCodeError(OfficialModerationPendingError, "OfficialModerationPendingError")
 	ErrAccountDeleted   = errs.NewCodeError(AccountDeletedError, "AccountDeletedError")
 	ErrAccountProtected = errs.NewCodeError(AccountProtectedError, "AccountProtectedError")
 	ErrGroupIDNotFound  = errs.NewCodeError(GroupIDNotFoundError, "GroupIDNotFoundError")
@@ -90,3 +93,4 @@ var (
 	ErrRTCNotGroupMember     = errs.NewCodeError(RTCNotGroupMemberError, "RTCNotGroupMember")
 	ErrRTCGroupCallForbidden = errs.NewCodeError(RTCGroupCallForbiddenError, "RTCGroupCallForbidden")
 )
+

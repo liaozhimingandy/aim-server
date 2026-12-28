@@ -38,6 +38,9 @@ func NewCronTaskCmd() *CronTaskCmd {
 		ShareFileName:           &cronTaskConfig.Share,
 		DiscoveryConfigFilename: &cronTaskConfig.Discovery,
 		PostgresConfigFileName:  &cronTaskConfig.PostgresConfig,
+		// 官方账号广播收敛需要离线推送与 Redis（限流/缓存），复用 API 侧同一套配置。
+		RedisConfigFileName: &cronTaskConfig.Redis,
+		AimPushCfgFileName:  &cronTaskConfig.Push,
 	}
 	ret.RootCmd = NewRootCmd(program.GetProcessName(), WithConfigMap(ret.configMap))
 	ret.ctx = context.WithValue(context.Background(), "version", version.Version)
@@ -52,5 +55,6 @@ func (a *CronTaskCmd) Exec() error {
 }
 
 func (a *CronTaskCmd) runE() error {
+	a.cronTaskConfig.FcmConfigPath = a.ConfigPath()
 	return tools.Start(a.ctx, a.cronTaskConfig)
 }

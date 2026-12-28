@@ -118,7 +118,7 @@ func (c *Client) ResetClient(ctx *UserConnContext, conn ClientConn, longConnServ
 	if c.subUserIDs != nil {
 		clear(c.subUserIDs)
 	}
-	if c.SDKType == GoSDK {
+	if c.SDKType == GoSDK || (c.SDKType == "" && (c.PlatformID == 1 || c.PlatformID == 2)) {
 		c.Encoder = NewGobEncoder()
 	} else {
 		c.Encoder = NewJsonEncoder()

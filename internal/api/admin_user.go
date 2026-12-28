@@ -109,6 +109,22 @@ func ginAdminAuth(authClient *rpcli.AuthClient) gin.HandlerFunc {
 	}
 }
 
+// ginRequireAdmin 强制要求调用者是 IMAdminUserID 里的管理员。
+//
+// 为什么要单独一个中间件：ginAdminAuth 只校验「token 有效」，不校验「是不是管理员」，
+// 名字容易让人误以为已经做了权限判断。平台级运营指标（注册量/活跃用户/活跃群）
+// 这类接口必须在 token 校验之后再叠一层管理员校验，否则任何登录用户（甚至匿名）都能拉。
+func ginRequireAdmin(imAdminUserIDs []string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := authverify.CheckAdmin(c, imAdminUserIDs); err != nil {
+			apiresp.GinError(c, err)
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 func (a *AdminUserApi) requireAdmin(c *gin.Context) (adminID string, ok bool) {
 	if err := authverify.CheckAdmin(c, a.imAdminIDs); err != nil {
 		apiresp.GinError(c, err)

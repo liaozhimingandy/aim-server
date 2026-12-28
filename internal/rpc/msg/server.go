@@ -72,6 +72,8 @@ type msgServer struct {
 	webhookClient      *webhook.Client
 	conversationClient *rpcli.ConversationClient
 	privacyClient      *rpcli.PrivacyClient
+	// officialAccounts 判定「官方账号消息传输身份」，用于放行官方账号与用户的私聊。
+	officialAccounts *officialIMUserResolver
 }
 
 func (m *msgServer) addInterceptorHandler(interceptorFunc ...MessageInterceptorFunc) {
@@ -128,6 +130,7 @@ func Start(ctx context.Context, config *Config, client discovery.SvcDiscoveryReg
 		webhookClient:          webhook.NewWebhookClient(config.WebhooksConfig.URL),
 		conversationClient:     conversationClient,
 		privacyClient:          rpcli.NewPrivacyClient(friendConn),
+		officialAccounts:       newOfficialIMUserResolver(pgdb),
 	}
 
 	s.notificationSender = notification.NewNotificationSender(&config.NotificationConfig, notification.WithLocalSendMsg(s.SendMsg))

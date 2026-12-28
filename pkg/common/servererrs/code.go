@@ -128,4 +128,10 @@ const (
 	InviteGroupMemberExistsError   = 1908 // 已经是群成员
 	InviteGroupFullError           = 1909 // 群成员已满
 	InviteGroupMemberBannedError   = 1910 // 用户被群封禁
+
+	// 官方账号错误码（1951-1960）。1951 与 SDK Core 的 CodeOfficialInvalidArgument 对齐。
+	OfficialInvalidArgumentError   = 1951 // 官方账号参数非法
+	OfficialRateLimitedError       = 1952 // 官方账号操作触发频率限制
+	OfficialModerationPendingError = 1953 // 内容已提交人工审核，尚未对外可见
 )
+

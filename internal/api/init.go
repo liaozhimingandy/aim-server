@@ -39,6 +39,11 @@ type Config struct {
 	// ObjectStorage is the shared RustFS/S3 deployment. Sticker artwork moved out of the binary
 	// into this store, so the API needs it to sign client-visible file-domain URLs.
 	ObjectStorage config.ObjectStorage
+	// Push 是 AIM 既有离线推送配置（aim-push.yml）。官方账号广播只复用它的发送能力做「提醒」，
+	// 不走消息链路、不写 IM 消息。
+	Push config.Push
+	// FcmConfigPath 是 FCM 凭据目录（ConfigPath），仅 fcm 通道需要。
+	FcmConfigPath string
 }
 
 func Start(ctx context.Context, index int, cfg *Config) error {
