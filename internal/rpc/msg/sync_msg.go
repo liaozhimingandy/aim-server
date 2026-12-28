@@ -72,6 +72,25 @@ func (m *msgServer) repairMissingGroupConversation(ctx context.Context, userID, 
 	return true
 }
 
+// effectiveUserMaxSeq 计算拉取消息时允许读取的 seq 上限。
+// 群成员仍在群内时，旧版 im_conversation.max_seq / seq_user.max_seq 可能是历史遗留的较小值，
+// 不能拿它们截断当前可拉取范围，否则客户端回拉新消息会得到 "seq end < begin" 而卡在旧进度。
+// 只有已退群/被移出的成员才继续使用会话上的 max_seq 作为上限。
+func (m *msgServer) effectiveUserMaxSeq(ctx context.Context, userID, conversationID string, fallback int64) int64 {
+	if !strings.HasPrefix(conversationID, "sg_") {
+		return fallback
+	}
+	groupID := strings.TrimPrefix(conversationID, "sg_")
+	if groupID == "" {
+		return fallback
+	}
+	memberIDs, err := m.GroupLocalCache.GetGroupMemberIDs(ctx, groupID)
+	if err == nil && datautil.Contain(userID, memberIDs...) {
+		return 0
+	}
+	return fallback
+}
+
 func (m *msgServer) PullMessageBySeqs(ctx context.Context, req *sdkws.PullMessageBySeqsReq) (*sdkws.PullMessageBySeqsResp, error) {
 	resp := &sdkws.PullMessageBySeqsResp{}
 	resp.Msgs = make(map[string]*sdkws.PullMsgs)
@@ -88,8 +107,9 @@ func (m *msgServer) PullMessageBySeqs(ctx context.Context, req *sdkws.PullMessag
 					continue
 				}
 			}
+			userMaxSeq := m.effectiveUserMaxSeq(ctx, req.UserID, seq.ConversationID, conversation.MaxSeq)
 			minSeq, maxSeq, msgs, err := m.MsgDatabase.GetMsgBySeqsRange(ctx, req.UserID, seq.ConversationID,
-				seq.Begin, seq.End, seq.Num, conversation.MaxSeq)
+				seq.Begin, seq.End, seq.Num, userMaxSeq)
 			if err != nil {
 				log.ZWarn(ctx, "GetMsgBySeqsRange error", err, "conversationID", seq.ConversationID, "seq", seq)
 				continue
