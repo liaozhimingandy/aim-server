@@ -20,7 +20,7 @@ type GroupMemberStore struct {
 }
 
 func NewGroupMember(db *DB) database.GroupMember {
-	return &GroupMemberStore{db: db, member: NewVersionLog(db), join: NewVersionLog(db)}
+	return &GroupMemberStore{db: db, member: NewVersionLog(db, "group_member"), join: NewVersionLog(db, "group_join")}
 }
 
 const groupMemberSelectSQL = `select group_id, user_id, nickname, face_url, role_level, join_source, inviter_user_id,

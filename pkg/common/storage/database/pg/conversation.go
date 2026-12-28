@@ -18,7 +18,7 @@ type ConversationStore struct {
 }
 
 func NewConversation(db *DB) database.Conversation {
-	return &ConversationStore{db: db, version: NewVersionLog(db)}
+	return &ConversationStore{db: db, version: NewVersionLog(db, "conv")}
 }
 
 const conversationSelectSQL = `select owner_user_id, conversation_id, conversation_type, user_id, group_id, recv_msg_opt,

@@ -18,7 +18,7 @@ type FriendStore struct {
 }
 
 func NewFriend(db *DB) database.Friend {
-	return &FriendStore{db: db, owner: NewVersionLog(db)}
+	return &FriendStore{db: db, owner: NewVersionLog(db, "friend")}
 }
 
 const friendSelectSQL = `select owner_user_id, friend_user_id, remark, add_source, operator_user_id, ex, is_pinned, create_time from im_friend`

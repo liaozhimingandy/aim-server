@@ -11,14 +11,27 @@ import (
 )
 
 type VersionLogStore struct {
-	db *DB
+	db        *DB
+	namespace string
 }
 
-func NewVersionLog(db *DB) database.VersionLog {
-	return &VersionLogStore{db: db}
+// NewVersionLog 创建按业务域隔离的版本日志存储。
+// version_log 以 d_id 为主键，会话/好友/群成员等不同业务如果共用裸用户 ID，
+// 会互相覆盖并推进同一个版本号，导致客户端把会话变更误当成好友变更，
+// 真正的数据变更日志被挤出窗口，增量同步永远拿不到数据。
+func NewVersionLog(db *DB, namespace string) database.VersionLog {
+	return &VersionLogStore{db: db, namespace: namespace}
+}
+
+func (v *VersionLogStore) key(id string) string {
+	if v.namespace == "" {
+		return id
+	}
+	return v.namespace + ":" + id
 }
 
 func (v *VersionLogStore) ensure(ctx context.Context, dID string, now time.Time) error {
+	dID = v.key(dID)
 	_, err := v.db.conn(ctx).Exec(ctx,
 		`insert into version_log(d_id, version, deleted, log_len, logs, last_update) values($1,1,0,0,'[]'::jsonb,$2)
 		 on conflict (d_id) do nothing`, dID, now)
@@ -33,6 +46,7 @@ func (v *VersionLogStore) IncrVersion(ctx context.Context, dId string, eIds []st
 	if err := v.ensure(ctx, dId, now); err != nil {
 		return err
 	}
+	dId = v.key(dId)
 	tx, err := v.db.begin(ctx)
 	if err != nil {
 		return errs.Wrap(err)
@@ -77,6 +91,7 @@ func (v *VersionLogStore) IncrVersion(ctx context.Context, dId string, eIds []st
 }
 
 func (v *VersionLogStore) load(ctx context.Context, dId string) (*model.VersionLog, error) {
+	dId = v.key(dId)
 	var (
 		version  uint
 		deleted  uint
@@ -159,6 +174,7 @@ func (v *VersionLogStore) DeleteAfterUnchangedLog(ctx context.Context, deadline 
 }
 
 func (v *VersionLogStore) Delete(ctx context.Context, dId string) error {
+	dId = v.key(dId)
 	_, err := v.db.conn(ctx).Exec(ctx, `delete from version_log where d_id=$1`, dId)
 	return errs.Wrap(err)
 }
