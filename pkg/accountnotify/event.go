@@ -23,6 +23,7 @@ type EventType string
 const (
 	EventRegistered      EventType = "account.registered"
 	EventFirstLogin      EventType = "account.first_login"
+	EventLogin           EventType = "account.login"
 	EventNewDeviceLogin  EventType = "account.new_device_login"
 	EventSuspiciousLogin EventType = "account.suspicious_login"
 	EventPasswordChanged EventType = "account.password_changed"
@@ -122,6 +123,12 @@ func FirstLoginEventID(userID string) string {
 // NewDeviceEventID 新设备登录事件（同一用户同一设备只会有一条）。
 func NewDeviceEventID(userID, deviceID string) string {
 	return "account.new_device_login:" + userID + ":" + deviceID
+}
+
+// LoginEventID 常规登录成功事件。以本次登录签发的 session_id 作为幂等键：
+// 同一次登录的服务端重试不会重复通知，但用户每次主动重新登录都会产生一条登录提醒。
+func LoginEventID(userID, sessionID string) string {
+	return "account.login:" + userID + ":" + sessionID
 }
 
 // DeviceRevokedEventID 设备被撤销事件；同一设备的每次撤销动作都应生成新 ID，

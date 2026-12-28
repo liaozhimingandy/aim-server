@@ -307,3 +307,26 @@ func TestNilServiceIsSafe(t *testing.T) {
 		t.Fatalf("nil service should be no-op, got %v", err)
 	}
 }
+// 用户主动重新登录每次都应收到「登录成功提醒」，同一次会话重放保持幂等。
+func TestRegularLoginIsNotifiedPerSession(t *testing.T) {
+	svc, _, sender := newService(t)
+	for _, sessionID := range []string{"sess-1", "sess-2"} {
+		ev := Event{
+			EventID: LoginEventID("u_login", sessionID),
+			Type:    EventLogin,
+			UserID:  "u_login",
+			Source:  SourceAuthLogin,
+		}
+		if err := svc.Handle(context.Background(), ev); err != nil {
+			t.Fatalf("handle %s: %v", sessionID, err)
+		}
+	}
+	replay := Event{EventID: LoginEventID("u_login", "sess-1"), Type: EventLogin, UserID: "u_login"}
+	_ = svc.Handle(context.Background(), replay)
+	if len(sender.sent) != 2 {
+		t.Fatalf("sent = %d, want 2", len(sender.sent))
+	}
+	if sender.plans[0].Title != "登录成功提醒" {
+		t.Fatalf("title = %q", sender.plans[0].Title)
+	}
+}

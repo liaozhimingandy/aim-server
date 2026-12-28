@@ -34,6 +34,7 @@ func ShouldNotify(t EventType) bool {
 	switch t {
 	case EventRegistered,
 		EventFirstLogin,
+		EventLogin,
 		EventNewDeviceLogin,
 		EventSuspiciousLogin,
 		EventPasswordChanged,
@@ -80,6 +81,14 @@ func BuildPlan(ev Event) (Plan, bool) {
 	case EventFirstLogin:
 		body := "你的 AIM 账号已成功登录，欢迎回来。\n\n" +
 			"如果这不是你本人的操作，请前往「设置 - 账号与安全」检查登录设备。"
+		return Plan{Title: "登录成功提醒", Body: body, RiskLevel: risk, Action: ActionAccountDevices}, true
+
+	case EventLogin:
+		body := fmt.Sprintf("你的 AIM 账号已于 %s 登录成功。", stamp)
+		if line := deviceLine(ev); line != "" {
+			body += "\n设备：" + line
+		}
+		body += "\n\n如果这不是你本人的操作，请前往「设置 - 账号与安全」检查登录设备。"
 		return Plan{Title: "登录成功提醒", Body: body, RiskLevel: risk, Action: ActionAccountDevices}, true
 
 	case EventNewDeviceLogin:

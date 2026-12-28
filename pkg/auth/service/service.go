@@ -216,8 +216,9 @@ func (s *Service) notifyAccountEvent(ev accountnotify.Event) {
 //   - 刚建号 → 只发欢迎通知，避免首次登录同时收到两条；
 //   - 建号后第一次登录 → 只发首次登录提醒；
 //   - 已有设备的情况下出现新的 DeviceID → 发新设备登录提醒；
-//   - 老设备再次登录、Token 刷新、WebSocket 重连 → 不发（防通知轰炸）。
-func (s *Service) emitLoginEvents(userID, accountID string, d *model.Device, created, firstLogin, newDevice bool) {
+//   - 老设备再次主动登录 → 发一条「登录成功提醒」（每次登录一个新会话一条）；
+//   - Token 刷新、WebSocket 重连不经过本函数，不会产生通知。
+func (s *Service) emitLoginEvents(userID, accountID, sessionID string, d *model.Device, created, firstLogin, newDevice bool) {
 	if d == nil {
 		return
 	}
@@ -242,7 +243,8 @@ func (s *Service) emitLoginEvents(userID, accountID string, d *model.Device, cre
 		ev.EventID = accountnotify.NewDeviceEventID(userID, d.DeviceID)
 		ev.Type = accountnotify.EventNewDeviceLogin
 	default:
-		return
+		ev.EventID = accountnotify.LoginEventID(userID, sessionID)
+		ev.Type = accountnotify.EventLogin
 	}
 	s.notifyAccountEvent(ev)
 }

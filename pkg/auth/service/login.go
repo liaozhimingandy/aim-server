@@ -85,7 +85,7 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 	}
 	pair.Nickname, pair.FaceURL = nickname, faceURL
 	// 只有登录真正成功（会话签发完成）才发通知：登录失败不得产生「登录成功」提醒。
-	s.emitLoginEvents(userID, identity.Subject, device, created, firstLogin, !deviceKnown)
+	s.emitLoginEvents(userID, identity.Subject, pair.SessionID, device, created, firstLogin, !deviceKnown)
 	return &LoginResult{TokenPair: *pair, Platform: in.DeviceType}, nil
 }
 
