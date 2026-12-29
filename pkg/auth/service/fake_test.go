@@ -834,6 +834,81 @@ func TestQrLoginHappyPathIssuesTokensExactlyOnce(t *testing.T) {
 	}
 }
 
+// TestQrLoginSwitchesSharedWebDeviceBetweenUsers 验证 Web 扫码登录同一设备换账号：
+// 新账号接管设备，旧账号在该设备上的 Web 会话/Refresh Token 立即失效并被踢下线。
+func TestQrLoginSwitchesSharedWebDeviceBetweenUsers(t *testing.T) {
+	ctx := context.Background()
+	svc, store, rev, kick, reg := newTestService(t, &stubLogto{sub: "logto-sub-1"})
+	firstMobile, err := svc.ExchangeLogto(ctx, "t", mobileInput("device-abcdefgh"))
+	if err != nil {
+		t.Fatalf("first mobile login: %v", err)
+	}
+	other := New(store, rev, reg, kick, &stubLogto{sub: "logto-sub-2"},
+		mustSigner(t), Config{AutoProvision: true, NewUserID: func() string { return "u_other_user" }})
+	secondMobile, err := other.ExchangeLogto(ctx, "t", mobileInput("device-other-0001"))
+	if err != nil {
+		t.Fatalf("second mobile login: %v", err)
+	}
+	if secondMobile.UserID == firstMobile.UserID {
+		t.Fatalf("test users must differ, both = %s", secondMobile.UserID)
+	}
+
+	// 同一浏览器设备先用账号 A 扫码登录。
+	qr1, err := svc.CreateQR(ctx, webInput("web-shared-device-01"), "127.0.0.1", "UA")
+	if err != nil {
+		t.Fatalf("create qr1: %v", err)
+	}
+	if _, err := svc.ScanQR(ctx, firstMobile.UserID, qr1.QRCode); err != nil {
+		t.Fatalf("scan qr1: %v", err)
+	}
+	if _, err := svc.ConfirmQR(ctx, firstMobile.UserID, qr1.QRLoginID, true); err != nil {
+		t.Fatalf("confirm qr1: %v", err)
+	}
+	done1, err := svc.PollQR(ctx, qr1.QRLoginID, qr1.PollSecret)
+	if err != nil || done1.Login == nil {
+		t.Fatalf("poll qr1 = %+v err=%v", done1, err)
+	}
+	firstWeb := done1.Login
+
+	// 账号 B 在同一浏览器设备扫码：允许登录，不能返回 ErrDeviceBound。
+	qr2, err := svc.CreateQR(ctx, webInput("web-shared-device-01"), "127.0.0.1", "UA")
+	if err != nil {
+		t.Fatalf("create qr2: %v", err)
+	}
+	if _, err := other.ScanQR(ctx, secondMobile.UserID, qr2.QRCode); err != nil {
+		t.Fatalf("scan qr2: %v", err)
+	}
+	if _, err := other.ConfirmQR(ctx, secondMobile.UserID, qr2.QRLoginID, true); err != nil {
+		t.Fatalf("confirm qr2: %v", err)
+	}
+	done2, err := svc.PollQR(ctx, qr2.QRLoginID, qr2.PollSecret)
+	if err != nil {
+		t.Fatalf("poll qr2 after account switch: %v", err)
+	}
+	if done2.Login == nil || done2.Login.UserID != secondMobile.UserID || done2.Login.Platform != model.DeviceTypeWeb {
+		t.Fatalf("second qr login = %+v", done2.Login)
+	}
+	dev, err := store.TakeDevice(ctx, "web-shared-device-01")
+	if err != nil {
+		t.Fatalf("take web device: %v", err)
+	}
+	if dev.UserID != secondMobile.UserID || dev.Status != model.DeviceStatusActive {
+		t.Fatalf("web device = %+v, want owner %s active", dev, secondMobile.UserID)
+	}
+	if !rev.ids[firstWeb.SessionID] {
+		t.Fatalf("old web session %s was not marked revoked", firstWeb.SessionID)
+	}
+	if _, err := svc.Authenticate(ctx, firstWeb.AccessToken); !errors.Is(err, ErrSessionRevoked) {
+		t.Fatalf("old web token authenticate err = %v, want ErrSessionRevoked", err)
+	}
+	if _, err := svc.Refresh(ctx, firstWeb.RefreshToken, firstWeb.DeviceID); err == nil {
+		t.Fatal("old web refresh token must be rejected after account switch")
+	}
+	if len(kick.platforms) == 0 {
+		t.Fatal("expected old web account websocket to be kicked")
+	}
+}
+
 func TestQrLoginRejectsWrongPollSecretAndForeignConfirm(t *testing.T) {
 	svc, _, _, _, _ := newTestService(t, &stubLogto{sub: "logto-sub-1"})
 	login, _ := svc.ExchangeLogto(context.Background(), "t", mobileInput("device-abcdefgh"))
