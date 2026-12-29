@@ -18,6 +18,7 @@ import (
 	"aim/aim-server/pkg/accountnotify"
 	"aim/aim-server/pkg/auth/service"
 	"aim/aim-server/pkg/common/storage/database/pg"
+	"aim/aim-server/pkg/common/storage/model"
 	"aim/aim-server/pkg/msgprocessor"
 )
 
@@ -26,12 +27,37 @@ import (
 // 它只做「通知决策结果 → 消息服务 SendMsg」的转换：不自己写消息库、不分配 Seq、
 // 不推送。消息持久化、会话 latestMsg 更新、未读计数、在线推送、离线同步与离线
 // Push 全部沿用既有消息链路（与 RTC 通话记录消息同一套选项）。
+// teamProfileStore 只暴露读取 AIM 团队资料所需的最小接口，便于单测与后续替换缓存实现。
+type teamProfileStore interface {
+	Take(ctx context.Context, userID string) (*model.User, error)
+}
+
 type aimTeamSender struct {
 	msgClient  msg.MsgClient
 	convClient conversation.ConversationClient
+	users      teamProfileStore
 	teamUserID string
 	teamNick   string
 	teamFace   string
+}
+
+// teamProfile 从 im_user 动态读取 AIM 团队昵称与头像，后台改库即可生效，无需重启或改客户端。
+// 数据库读取失败时回退到配置的默认值，不阻断通知投递。
+func (s *aimTeamSender) teamProfile(ctx context.Context) (nickname, faceURL string) {
+	nickname, faceURL = s.teamNick, s.teamFace
+	if s.users == nil {
+		return
+	}
+	u, err := s.users.Take(ctx, s.teamUserID)
+	if err != nil {
+		log.ZWarn(ctx, "aim team profile lookup failed", err)
+		return
+	}
+	if strings.TrimSpace(u.Nickname) != "" {
+		nickname = strings.TrimSpace(u.Nickname)
+	}
+	faceURL = strings.TrimSpace(u.FaceURL)
+	return
 }
 
 // SendAccountNotification 实现 accountnotify.Sender。
@@ -64,12 +90,13 @@ func (s *aimTeamSender) SendAccountNotification(ctx context.Context, toUserID st
 	content := jsonutil.StructToJsonString(map[string]string{
 		"content": strings.TrimSpace(plan.Title + "\n\n" + plan.Body),
 	})
+	teamNick, teamFace := s.teamProfile(ctx)
 	md := &sdkws.MsgData{
 		SendID:          s.teamUserID,
 		RecvID:          toUserID,
 		ClientMsgID:     clientMsgID,
-		SenderNickname:  s.teamNick,
-		SenderFaceURL:   s.teamFace,
+		SenderNickname:  teamNick,
+		SenderFaceURL:   teamFace,
 		SessionType:     constant.SingleChatType,
 		MsgFrom:         constant.SysMsgType, // 服务端代发：客户端无法伪造同样来源
 		ContentType:     constant.Text,       // 纯文本，已发布客户端无需改动即可渲染
@@ -143,16 +170,19 @@ func attachAimTeamNotifier(ctx context.Context, svc *service.Service, cfg *Confi
 		log.ZWarn(ctx, "aim team notifications disabled: get conversation conn failed", err)
 		return
 	}
+	var store accountnotify.Store
+	var users teamProfileStore
+	if db != nil {
+		store = pg.NewAccountEventStore(db)
+		users = pg.NewUser(db)
+	}
 	sender := &aimTeamSender{
 		msgClient:  msg.NewMsgClient(msgConn),
 		convClient: conversation.NewConversationClient(convConn),
+		users:      users,
 		teamUserID: teamID,
 		teamNick:   "AIM 团队",
 		teamFace:   "",
-	}
-	var store accountnotify.Store
-	if db != nil {
-		store = pg.NewAccountEventStore(db)
 	}
 	notifier := accountnotify.New(store, sender, accountnotify.Options{})
 	attachAccountNotifier(svc, notifier)
