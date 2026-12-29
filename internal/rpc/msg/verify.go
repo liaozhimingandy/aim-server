@@ -188,26 +188,9 @@ func (m *msgServer) messageVerification(ctx context.Context, data *msg.SendMsgRe
 			}
 			return nil
 		}
-		if groupInfo.GroupType == constant.SuperGroup {
-			if data.MsgData.ContentType == constant.AtText {
-				memberIDs, err := m.GroupLocalCache.GetGroupMemberIDMap(ctx, data.MsgData.GroupID)
-				if err != nil {
-					return err
-				}
-				memberInfo, err := m.GroupLocalCache.GetGroupMember(ctx, data.MsgData.GroupID, data.MsgData.SendID)
-				if err != nil {
-					if errs.ErrRecordNotFound.Is(err) {
-						return servererrs.ErrNotInGroupYet.WrapMsg(err.Error())
-					}
-					return err
-				}
-				if err := verifyGroupAtTextMessage(data.MsgData, memberInfo.RoleLevel, memberIDs); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-
+		// SuperGroup 与普通读扩散群一样必须执行成员、禁言与 @ 校验：
+		// 旧分支在此直接 return nil，非群成员/被禁言者只要指定 SessionType=读群聊
+		// 就能向任意 SuperGroup 写入消息并推送给群成员。
 		if datautil.Contain(data.MsgData.SendID, m.config.Share.IMAdminUserID...) {
 			if data.MsgData.ContentType == constant.AtText {
 				memberIDs, err := m.GroupLocalCache.GetGroupMemberIDMap(ctx, data.MsgData.GroupID)

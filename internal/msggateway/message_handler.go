@@ -210,7 +210,12 @@ func (g *GrpcHandler) PullMessageBySeqList(ctx context.Context, data *Req) ([]by
 	if err := proto.Unmarshal(data.Data, &req); err != nil {
 		return nil, errs.WrapMsg(err, "err proto unmarshal", "action", "unmarshal", "dataType", "PullMessageBySeqsReq")
 	}
-	if err := g.validate.Struct(data); err != nil {
+	// 身份只取自 WebSocket 认证上下文，覆盖客户端载荷中的 userID，防止横向越权拉取他人消息。
+	req.UserID = mcontext.GetOpUserID(ctx)
+	if req.UserID == "" {
+		return nil, servererrs.ErrNoPermission.WrapMsg("gateway request without authenticated user")
+	}
+	if err := g.validate.Struct(&req); err != nil {
 		return nil, errs.WrapMsg(err, "validation failed", "action", "validate", "dataType", "PullMessageBySeqsReq")
 	}
 	resp, err := g.msgClient.MsgClient.PullMessageBySeqs(ctx, &req)
@@ -229,7 +234,11 @@ func (g *GrpcHandler) GetConversationsHasReadAndMaxSeq(ctx context.Context, data
 	if err := proto.Unmarshal(data.Data, &req); err != nil {
 		return nil, errs.WrapMsg(err, "err proto unmarshal", "action", "unmarshal", "dataType", "GetConversationsHasReadAndMaxSeq")
 	}
-	if err := g.validate.Struct(data); err != nil {
+	req.UserID = mcontext.GetOpUserID(ctx)
+	if req.UserID == "" {
+		return nil, servererrs.ErrNoPermission.WrapMsg("gateway request without authenticated user")
+	}
+	if err := g.validate.Struct(&req); err != nil {
 		return nil, errs.WrapMsg(err, "validation failed", "action", "validate", "dataType", "GetConversationsHasReadAndMaxSeq")
 	}
 	resp, err := g.msgClient.MsgClient.GetConversationsHasReadAndMaxSeq(ctx, &req)
@@ -248,7 +257,11 @@ func (g *GrpcHandler) GetSeqMessage(ctx context.Context, data *Req) ([]byte, err
 	if err := proto.Unmarshal(data.Data, &req); err != nil {
 		return nil, errs.WrapMsg(err, "error unmarshaling request", "action", "unmarshal", "dataType", "GetSeqMessage")
 	}
-	if err := g.validate.Struct(data); err != nil {
+	req.UserID = mcontext.GetOpUserID(ctx)
+	if req.UserID == "" {
+		return nil, servererrs.ErrNoPermission.WrapMsg("gateway request without authenticated user")
+	}
+	if err := g.validate.Struct(&req); err != nil {
 		return nil, errs.WrapMsg(err, "validation failed", "action", "validate", "dataType", "GetSeqMessage")
 	}
 	resp, err := g.msgClient.MsgClient.GetSeqMessage(ctx, &req)
@@ -293,6 +306,10 @@ func (g *GrpcHandler) GetLastMessage(ctx context.Context, data *Req) ([]byte, er
 	var req msg.GetLastMessageReq
 	if err := proto.Unmarshal(data.Data, &req); err != nil {
 		return nil, err
+	}
+	req.UserID = mcontext.GetOpUserID(ctx)
+	if req.UserID == "" {
+		return nil, servererrs.ErrNoPermission.WrapMsg("gateway request without authenticated user")
 	}
 	resp, err := g.msgClient.GetLastMessage(ctx, &req)
 	if err != nil {

@@ -109,7 +109,9 @@ func (och *OnlineHistoryRedisConsumerHandler) do(ctx context.Context, channelID 
 		// 全部消息都反序列化失败：按毒消息处理，返回 nil 让调用方提交 offset。
 		return nil
 	}
-	och.doSetReadSeq(ctx, ctxMessages)
+	if err := och.doSetReadSeq(ctx, ctxMessages); err != nil {
+		return err
+	}
 
 	storageMsgList, notStorageMsgList, storageNotificationList, notStorageNotificationList :=
 		och.categorizeMessageLists(ctxMessages)
@@ -127,7 +129,7 @@ func (och *OnlineHistoryRedisConsumerHandler) do(ctx context.Context, channelID 
 	return nil
 }
 
-func (och *OnlineHistoryRedisConsumerHandler) doSetReadSeq(ctx context.Context, msgs []*ContextMsg) {
+func (och *OnlineHistoryRedisConsumerHandler) doSetReadSeq(ctx context.Context, msgs []*ContextMsg) error {
 
 	// Outer map: conversationID -> (userID -> maxHasReadSeq)
 	conversationUserSeq := make(map[string]map[string]int64)
@@ -167,12 +169,16 @@ func (och *OnlineHistoryRedisConsumerHandler) doSetReadSeq(ctx context.Context, 
 	log.ZInfo(ctx, "doSetReadSeq", "conversationUserSeq", conversationUserSeq)
 
 	// persist to db
+	var firstErr error
 	for convID, userSeqMap := range conversationUserSeq {
 		if err := och.msgTransferDatabase.SetHasReadSeqToDB(ctx, convID, userSeqMap); err != nil {
 			log.ZWarn(ctx, "SetHasReadSeqToDB error", err, "conversationID", convID, "userSeqMap", userSeqMap)
+			if firstErr == nil {
+				firstErr = errs.WrapMsg(err, "set read seq to db failed", "conversationID", convID)
+			}
 		}
 	}
-
+	return firstErr
 }
 
 func (och *OnlineHistoryRedisConsumerHandler) parseConsumerMessages(ctx context.Context, consumerMessages []*sarama.ConsumerMessage) []*ContextMsg {
@@ -250,7 +256,9 @@ func (och *OnlineHistoryRedisConsumerHandler) handleMsg(ctx context.Context, key
 		log.ZDebug(ctx, "handle storage msg", "msg", storageMsg.message.String())
 	}
 
-	och.toPushTopic(ctx, key, conversationID, notStorageList)
+	if err := och.toPushTopic(ctx, key, conversationID, notStorageList); err != nil {
+		return err
+	}
 	var storageMessageList []*sdkws.MsgData
 	for _, msg := range storageList {
 		storageMessageList = append(storageMessageList, msg.message)
@@ -267,6 +275,7 @@ func (och *OnlineHistoryRedisConsumerHandler) handleMsg(ctx context.Context, key
 		if err != nil {
 			log.ZWarn(ctx, "SetHasReadSeqs error", err, "userSeqMap", userSeqMap, "conversationID", conversationID)
 			prommetrics.SeqSetFailedCounter.Inc()
+			return errs.WrapMsg(err, "set has read seqs failed", "conversationID", conversationID)
 		}
 		och.conversationUserHasReadChan <- &userHasReadSeq{
 			conversationID: conversationID,
@@ -318,7 +327,9 @@ func (och *OnlineHistoryRedisConsumerHandler) handleMsg(ctx context.Context, key
 		}
 		log.ZInfo(ctx, "MsgToPGMQ end")
 
-		och.toPushTopic(ctx, key, conversationID, storageList)
+		if err := och.toPushTopic(ctx, key, conversationID, storageList); err != nil {
+			return err
+		}
 		log.ZInfo(ctx, "toPushTopic end")
 	}
 	return nil
@@ -326,7 +337,9 @@ func (och *OnlineHistoryRedisConsumerHandler) handleMsg(ctx context.Context, key
 
 func (och *OnlineHistoryRedisConsumerHandler) handleNotification(ctx context.Context, key, conversationID string,
 	storageList, notStorageList []*ContextMsg) error {
-	och.toPushTopic(ctx, key, conversationID, notStorageList)
+	if err := och.toPushTopic(ctx, key, conversationID, notStorageList); err != nil {
+		return err
+	}
 	var storageMessageList []*sdkws.MsgData
 	for _, msg := range storageList {
 		storageMessageList = append(storageMessageList, msg.message)
@@ -345,7 +358,9 @@ func (och *OnlineHistoryRedisConsumerHandler) handleNotification(ctx context.Con
 				conversationID, "storageList", storageMessageList, "lastSeq", lastSeq)
 			return errs.WrapMsg(err, "notification produce to toMongo failed", "conversationID", conversationID)
 		}
-		och.toPushTopic(ctx, key, conversationID, storageList)
+		if err := och.toPushTopic(ctx, key, conversationID, storageList); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -371,11 +386,16 @@ func (och *OnlineHistoryRedisConsumerHandler) Close() {
 	och.wg.Wait()
 }
 
-func (och *OnlineHistoryRedisConsumerHandler) toPushTopic(ctx context.Context, key, conversationID string, msgs []*ContextMsg) {
+func (och *OnlineHistoryRedisConsumerHandler) toPushTopic(ctx context.Context, key, conversationID string, msgs []*ContextMsg) error {
 	for _, v := range msgs {
 		log.ZDebug(ctx, "push msg to topic", "msg", v.message.String())
-		_, _, _ = och.msgTransferDatabase.MsgToPushMQ(v.ctx, key, conversationID, v.message)
+		if _, _, err := och.msgTransferDatabase.MsgToPushMQ(v.ctx, key, conversationID, v.message); err != nil {
+			log.ZError(ctx, "push msg to topic failed", err,
+				"conversationID", conversationID, "serverMsgID", v.message.ServerMsgID)
+			return errs.WrapMsg(err, "produce to push topic failed", "conversationID", conversationID)
+		}
 	}
+	return nil
 }
 
 func withAggregationCtx(ctx context.Context, values []*ContextMsg) context.Context {

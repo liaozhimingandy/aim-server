@@ -108,7 +108,12 @@ func (s *seqUserCacheRedis) SetUserReadSeq(ctx context.Context, conversationID s
 }
 
 func (s *seqUserCacheRedis) SetUserReadSeqToDB(ctx context.Context, conversationID string, userID string, seq int64) error {
-	return s.mgo.SetUserReadSeq(ctx, conversationID, userID, seq)
+	if err := s.mgo.SetUserReadSeq(ctx, conversationID, userID, seq); err != nil {
+		return err
+	}
+	// 独立写 DB 后必须失效缓存，否则此前缓存的旧已读位置最多可存活 30 天，
+	// 后续拉取/同步会读到落后值，导致未读数回弹或重复已读回执。
+	return s.rocks.TagAsDeleted2(ctx, s.getSeqUserReadSeqKey(conversationID, userID))
 }
 
 func (s *seqUserCacheRedis) SetUserMinSeqs(ctx context.Context, userID string, seqs map[string]int64) error {

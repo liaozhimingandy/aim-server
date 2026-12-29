@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"aim/aim-server/pkg/authverify"
+	"aim/aim-server/pkg/common/convid"
 	"aim/aim-server/pkg/msgprocessor"
 	"aim/aim-server/pkg/util/conversationutil"
 	"github.com/aim-im/aim-protocol/constant"
@@ -91,7 +92,39 @@ func (m *msgServer) effectiveUserMaxSeq(ctx context.Context, userID, conversatio
 	return fallback
 }
 
+// checkConversationReadAccess 校验 userID 是否有权读取指定会话（含通知会话）的消息。
+// 仅信任服务端认证上下文推导出的 userID，绝不信任客户端可伪造的会话 ID。
+func (m *msgServer) checkConversationReadAccess(ctx context.Context, userID, conversationID string) bool {
+	if !conversationutil.IsNotificationConversationID(conversationID) {
+		if _, err := m.ConversationLocalCache.GetConversation(ctx, userID, conversationID); err == nil {
+			return true
+		} else if !errs.ErrRecordNotFound.Is(err) || !m.repairMissingGroupConversation(ctx, userID, conversationID) {
+			return false
+		}
+		_, err := m.ConversationLocalCache.GetConversation(ctx, userID, conversationID)
+		return err == nil
+	}
+	rest := strings.TrimPrefix(conversationID, "n_")
+	if rest == "" {
+		return false
+	}
+	if a, b, ok := convid.SplitSingle("si_" + rest); ok {
+		return userID == a || userID == b
+	}
+	// 群通知会话 n_<groupID>：仅当前群成员可读。
+	memberIDs, err := m.GroupLocalCache.GetGroupMemberIDs(ctx, rest)
+	if err != nil {
+		log.ZWarn(ctx, "check group notification access: load members failed", err,
+			"conversationID", conversationID, "userID", userID)
+		return false
+	}
+	return datautil.Contain(userID, memberIDs...)
+}
+
 func (m *msgServer) PullMessageBySeqs(ctx context.Context, req *sdkws.PullMessageBySeqsReq) (*sdkws.PullMessageBySeqsResp, error) {
+	if err := authverify.CheckAccessV3(ctx, req.UserID, m.config.Share.IMAdminUserID); err != nil {
+		return nil, err
+	}
 	resp := &sdkws.PullMessageBySeqsResp{}
 	resp.Msgs = make(map[string]*sdkws.PullMsgs)
 	resp.NotificationMsgs = make(map[string]*sdkws.PullMsgs)
@@ -171,11 +204,21 @@ func (m *msgServer) PullMessageBySeqs(ctx context.Context, req *sdkws.PullMessag
 }
 
 func (m *msgServer) GetSeqMessage(ctx context.Context, req *msg.GetSeqMessageReq) (*msg.GetSeqMessageResp, error) {
+	if err := authverify.CheckAccessV3(ctx, req.UserID, m.config.Share.IMAdminUserID); err != nil {
+		return nil, err
+	}
 	resp := &msg.GetSeqMessageResp{
 		Msgs:             make(map[string]*sdkws.PullMsgs),
 		NotificationMsgs: make(map[string]*sdkws.PullMsgs),
 	}
 	for _, conv := range req.Conversations {
+		if conv == nil {
+			continue
+		}
+		// 旧实现直接按 conversationID 查消息，非会话成员只要猜到群会话 ID 就能越权读取群历史。
+		if !m.checkConversationReadAccess(ctx, req.UserID, conv.ConversationID) {
+			continue
+		}
 		isEnd, endSeq, msgs, err := m.MsgDatabase.GetMessagesBySeqWithBounds(ctx, req.UserID, conv.ConversationID, conv.Seqs, req.GetOrder())
 		if err != nil {
 			return nil, err
@@ -337,7 +380,17 @@ func (m *msgServer) GetServerTime(ctx context.Context, _ *msg.GetServerTimeReq) 
 }
 
 func (m *msgServer) GetLastMessage(ctx context.Context, req *msg.GetLastMessageReq) (*msg.GetLastMessageResp, error) {
-	msgs, err := m.MsgDatabase.GetLastMessage(ctx, req.ConversationIDs, req.UserID)
+	if err := authverify.CheckAccessV3(ctx, req.UserID, m.config.Share.IMAdminUserID); err != nil {
+		return nil, err
+	}
+	// 过滤掉不属于当前用户的会话，避免仅凭会话 ID 读取他人最后一条消息。
+	allowed := make([]string, 0, len(req.ConversationIDs))
+	for _, conversationID := range req.ConversationIDs {
+		if m.checkConversationReadAccess(ctx, req.UserID, conversationID) {
+			allowed = append(allowed, conversationID)
+		}
+	}
+	msgs, err := m.MsgDatabase.GetLastMessage(ctx, allowed, req.UserID)
 	if err != nil {
 		return nil, err
 	}

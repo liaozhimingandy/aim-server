@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 
+	"aim/aim-server/pkg/authverify"
 	cbapi "aim/aim-server/pkg/callbackstruct"
 	"github.com/aim-im/aim-protocol/constant"
 	pbconversation "github.com/aim-im/aim-protocol/conversation"
@@ -31,6 +32,9 @@ import (
 )
 
 func (m *msgServer) GetConversationsHasReadAndMaxSeq(ctx context.Context, req *msg.GetConversationsHasReadAndMaxSeqReq) (*msg.GetConversationsHasReadAndMaxSeqResp, error) {
+	if err := authverify.CheckAccessV3(ctx, req.UserID, m.config.Share.IMAdminUserID); err != nil {
+		return nil, err
+	}
 	var conversationIDs []string
 	if len(req.ConversationIDs) == 0 {
 		var err error
@@ -76,13 +80,27 @@ func (m *msgServer) GetConversationsHasReadAndMaxSeq(ctx context.Context, req *m
 	return resp, nil
 }
 
+// validateReadSeqBound 校验客户端传入的已读位置边界，防止越界未读补偿或超大已读区间。
+func validateReadSeqBound(hasReadSeq, maxSeq int64) error {
+	if hasReadSeq < 0 {
+		return errs.ErrArgs.WrapMsg("hasReadSeq must not be negative")
+	}
+	if hasReadSeq > maxSeq {
+		return errs.ErrArgs.WrapMsg("hasReadSeq must not be bigger than maxSeq")
+	}
+	return nil
+}
+
 func (m *msgServer) SetConversationHasReadSeq(ctx context.Context, req *msg.SetConversationHasReadSeqReq) (*msg.SetConversationHasReadSeqResp, error) {
+	if err := authverify.CheckAccessV3(ctx, req.UserID, m.config.Share.IMAdminUserID); err != nil {
+		return nil, err
+	}
 	maxSeq, err := m.MsgDatabase.GetMaxSeq(ctx, req.ConversationID)
 	if err != nil {
 		return nil, err
 	}
-	if req.HasReadSeq > maxSeq {
-		return nil, errs.ErrArgs.WrapMsg("hasReadSeq must not be bigger than maxSeq")
+	if err := validateReadSeqBound(req.HasReadSeq, maxSeq); err != nil {
+		return nil, err
 	}
 	if err := m.MsgDatabase.SetHasReadSeq(ctx, req.UserID, req.ConversationID, req.HasReadSeq); err != nil {
 		return nil, err
@@ -91,7 +109,25 @@ func (m *msgServer) SetConversationHasReadSeq(ctx context.Context, req *msg.SetC
 	return &msg.SetConversationHasReadSeqResp{}, nil
 }
 
+// resolveMaxReadSeq 从客户端传入的 seq 集合计算最大已读位置。
+// Seq 列表不保证由客户端按升序传入，不能盲信最后一个元素；负值直接拒绝。
+func resolveMaxReadSeq(seqs []int64) (int64, error) {
+	var maxReadSeq int64
+	for _, seq := range seqs {
+		if seq < 0 {
+			return 0, errs.ErrArgs.WrapMsg("seq must not be negative")
+		}
+		if seq > maxReadSeq {
+			maxReadSeq = seq
+		}
+	}
+	return maxReadSeq, nil
+}
+
 func (m *msgServer) MarkMsgsAsRead(ctx context.Context, req *msg.MarkMsgsAsReadReq) (*msg.MarkMsgsAsReadResp, error) {
+	if err := authverify.CheckAccessV3(ctx, req.UserID, m.config.Share.IMAdminUserID); err != nil {
+		return nil, err
+	}
 	if len(req.Seqs) < 1 {
 		return nil, errs.ErrArgs.WrapMsg("seqs must not be empty")
 	}
@@ -99,7 +135,10 @@ func (m *msgServer) MarkMsgsAsRead(ctx context.Context, req *msg.MarkMsgsAsReadR
 	if err != nil {
 		return nil, err
 	}
-	hasReadSeq := req.Seqs[len(req.Seqs)-1]
+	hasReadSeq, err := resolveMaxReadSeq(req.Seqs)
+	if err != nil {
+		return nil, err
+	}
 	if hasReadSeq > maxSeq {
 		return nil, errs.ErrArgs.WrapMsg("hasReadSeq must not be bigger than maxSeq")
 	}
@@ -134,9 +173,27 @@ func (m *msgServer) MarkMsgsAsRead(ctx context.Context, req *msg.MarkMsgsAsReadR
 }
 
 func (m *msgServer) MarkConversationAsRead(ctx context.Context, req *msg.MarkConversationAsReadReq) (*msg.MarkConversationAsReadResp, error) {
+	if err := authverify.CheckAccessV3(ctx, req.UserID, m.config.Share.IMAdminUserID); err != nil {
+		return nil, err
+	}
 	conversation, err := m.ConversationLocalCache.GetConversation(ctx, req.UserID, req.ConversationID)
 	if err != nil {
 		return nil, err
+	}
+	// 客户端传入的已读位置必须先受该会话真实 maxSeq 约束：
+	// 否则单聊分支会按 [hasReadSeq+1, req.HasReadSeq] 构造超大切片甚至触发 int64 溢出，
+	// 一个请求即可把 msg 服务 CPU/内存打满。
+	maxSeq, err := m.MsgDatabase.GetMaxSeq(ctx, req.ConversationID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateReadSeqBound(req.HasReadSeq, maxSeq); err != nil {
+		return nil, err
+	}
+	for _, seq := range req.Seqs {
+		if seq < 0 || seq > maxSeq {
+			return nil, errs.ErrArgs.WrapMsg("seq out of range", "seq", seq, "maxSeq", maxSeq)
+		}
 	}
 	hasReadSeq, err := m.MsgDatabase.GetHasReadSeq(ctx, req.UserID, req.ConversationID)
 	if err != nil && !errors.Is(err, redis.Nil) {
