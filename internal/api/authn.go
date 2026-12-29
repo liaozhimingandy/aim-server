@@ -356,7 +356,6 @@ func mapAuthnErr(err error) error {
 		return servererrs.ErrTokenInvalid.WrapMsg(err.Error())
 	case errors.Is(err, service.ErrMobileOnly),
 		errors.Is(err, service.ErrDeviceRevoked),
-		errors.Is(err, service.ErrDeviceBound),
 		errors.Is(err, service.ErrQRForbidden),
 		errors.Is(err, service.ErrRefreshReused):
 		return errs.ErrNoPermission.WrapMsg(err.Error())

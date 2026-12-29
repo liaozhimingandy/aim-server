@@ -227,7 +227,7 @@ func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResul
 	// 先建/复用 web|desktop 设备，再抢占 Redis 状态，最后落库（顺序保证失败时不会重复发令牌）。
 	// 注意：被用户剔除过的 Web 设备下一次扫码仍需复用同一条记录并恢复 active，
 	// 所以这里统一走 UpsertDevice，而不是 TakeDevice 命中后跳过更新。
-	device, err := s.store.UpsertDevice(ctx, newID(), &model.Device{
+	device, ownership, err := s.store.UpsertDevice(ctx, newID(), &model.Device{
 		UserID:     rec.UserID,
 		DeviceID:   rec.DeviceID,
 		DeviceType: rec.DeviceType,
@@ -237,9 +237,10 @@ func (s *Service) claimQR(ctx context.Context, rec *model.QRLogin) (*QRPollResul
 		AppVersion: rec.AppVersion,
 	})
 	if err != nil {
-		if errors.Is(err, model.ErrDeviceBoundToOtherUser) {
-			return nil, ErrDeviceBound
-		}
+		return nil, err
+	}
+	// 设备从旧账号切换到扫码账号：旧账号的会话/Refresh Token 已撤销，立即吊销缓存并踢下线。
+	if err := s.revokePreviousDeviceOwner(ctx, ownership); err != nil {
 		return nil, err
 	}
 

@@ -16,7 +16,7 @@ import (
 // 安全要点：
 //   - Logto 令牌必须通过服务端校验（签名/iss/aud/exp/alg/kid），客户端自报的任何身份字段都不参与；
 //   - device_type 只允许 android / ios：Web、Desktop 不能直接换 Token，必须扫码；
-//   - 同一 device_id 若已绑定其他用户，直接拒绝，避免设备被"过户"。
+//   - 同一 device_id 同一时间只允许一个账号登录；其他账号在该设备登录时自动撤销旧账号会话并接管设备。
 func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in DeviceInput) (*LoginResult, error) {
 	identity, err := s.logto.VerifyAccessToken(ctx, logtoAccessToken)
 	if err != nil {
@@ -59,7 +59,7 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 		}
 	}
 
-	device, err := s.store.UpsertDevice(ctx, newID(), &model.Device{
+	device, ownership, err := s.store.UpsertDevice(ctx, newID(), &model.Device{
 		UserID:     userID,
 		DeviceID:   in.DeviceID,
 		DeviceType: in.DeviceType,
@@ -69,9 +69,10 @@ func (s *Service) ExchangeLogto(ctx context.Context, logtoAccessToken string, in
 		AppVersion: in.AppVersion,
 	})
 	if err != nil {
-		if errors.Is(err, model.ErrDeviceBoundToOtherUser) {
-			return nil, ErrDeviceBound
-		}
+		return nil, err
+	}
+	// 设备从旧账号切换到当前账号：旧账号的会话/Refresh Token 已撤销，立即吊销缓存并踢下线。
+	if err := s.revokePreviousDeviceOwner(ctx, ownership); err != nil {
 		return nil, err
 	}
 	// 移动端（android/ios）合计只允许保留一台登录端：踢掉该用户旧的移动端设备/旧会话。

@@ -27,7 +27,6 @@ import (
 var (
 	ErrUnauthorized       = errors.New("auth: unauthorized")
 	ErrMobileOnly         = errors.New("auth: logto login is allowed on mobile clients only")
-	ErrDeviceBound        = errors.New("auth: device is bound to another user")
 	ErrDeviceRevoked      = errors.New("auth: device has been revoked")
 	ErrSessionRevoked     = errors.New("auth: session has been revoked")
 	ErrInvalidRefresh     = errors.New("auth: invalid or expired refresh token")
@@ -53,7 +52,7 @@ type Store interface {
 	TakeUserSettings(ctx context.Context, userID string) (*model.UserSettings, error)
 	SaveUserSettings(ctx context.Context, userID string, values map[string]any, updatedAt int64) (*model.UserSettings, error)
 
-	UpsertDevice(ctx context.Context, id string, d *model.Device) (*model.Device, error)
+	UpsertDevice(ctx context.Context, id string, d *model.Device) (*model.Device, *model.DeviceOwnershipChange, error)
 	TakeDevice(ctx context.Context, deviceID string) (*model.Device, error)
 	ListDevices(ctx context.Context, userID string) ([]*model.Device, error)
 	RevokeDevice(ctx context.Context, userID, deviceID, reason string, now time.Time) (*model.Device, []string, error)

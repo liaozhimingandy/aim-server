@@ -18,8 +18,6 @@ import (
 // 认证链路只走本文件，不去改写 IM 协议层。
 
 var (
-	// ErrDeviceBoundToOtherUser 表示 device_id 已被另一个有效用户占用。
-	ErrDeviceBoundToOtherUser = model.ErrDeviceBoundToOtherUser
 	// ErrNotFound 表示记录不存在（各仓储统一语义）。
 	ErrNotFound = model.ErrNotFound
 	// ErrRefreshTokenReused 表示 Refresh Token 已被使用过（重放）。
@@ -224,12 +222,14 @@ func scanDevice(row pgx.Row) (*model.Device, error) {
 	return d, nil
 }
 
-// UpsertDevice 复用同 device_id 的设备记录；已被其他用户占用时返回 ErrDeviceBoundToOtherUser。
-// 这里用 select ... for update 保证「一台设备同时只绑一个有效用户」在并发登录下也成立。
-func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device) (*model.Device, error) {
+// UpsertDevice 复用同 device_id 的设备记录。设备允许切换账号：当已有记录属于其他用户时，
+// 在同一事务内撤销旧用户在该设备上的活跃会话与 Refresh Token，并把设备归属转给新用户。
+// 这样既支持同一设备换号登录，也保证同一时间只有一个账号在该设备上持有有效会话。
+// select ... for update 保证并发换号下「单设备单账号」语义成立。
+func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device) (*model.Device, *model.DeviceOwnershipChange, error) {
 	tx, err := s.db.begin(ctx)
 	if err != nil {
-		return nil, errs.Wrap(err)
+		return nil, nil, errs.Wrap(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -244,28 +244,62 @@ func (s *AuthStore) UpsertDevice(ctx context.Context, id string, d *model.Device
 			 returning `+deviceColumns,
 			id, d.UserID, d.DeviceID, d.DeviceType, d.DeviceName, d.Platform, d.OSVersion, d.AppVersion))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return created, errs.Wrap(tx.Commit(ctx))
+		return created, nil, errs.Wrap(tx.Commit(ctx))
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	}
 
+	var change *model.DeviceOwnershipChange
 	if existing.UserID != d.UserID {
-		return nil, ErrDeviceBoundToOtherUser
+		previous := *existing
+		change = &model.DeviceOwnershipChange{PreviousDevice: &previous}
+
+		rs, err := tx.Query(ctx,
+			`update auth_session
+			    set status = 'revoked', revoked_at = now(), revoke_reason = 'account_switched'
+			  where device_id = $1 and user_id = $2 and status = 'active'
+			 returning id`, d.DeviceID, existing.UserID)
+		if err != nil {
+			return nil, nil, errs.Wrap(err)
+		}
+		for rs.Next() {
+			var sessionID string
+			if err := rs.Scan(&sessionID); err != nil {
+				rs.Close()
+				return nil, nil, errs.Wrap(err)
+			}
+			change.RevokedSessionIDs = append(change.RevokedSessionIDs, sessionID)
+		}
+		rs.Close()
+		if err := rs.Err(); err != nil {
+			return nil, nil, errs.Wrap(err)
+		}
+
+		if _, err := tx.Exec(ctx,
+			`update auth_refresh_token
+			    set revoked_at = now(), revoke_reason = 'account_switched'
+			  where device_id = $1 and user_id = $2 and revoked_at is null`, d.DeviceID, existing.UserID); err != nil {
+			return nil, nil, errs.Wrap(err)
+		}
 	}
-	// 同设备重复登录：复用记录，刷新描述信息与登录时间；被撤销过的设备重新登录时恢复为 active。
+
+	// 同设备重复登录复用记录并刷新描述信息；换号时同时转移归属并刷新首次登录时间。
+	// 被撤销过的设备重新登录时恢复为 active。
 	updated, err := scanDevice(tx.QueryRow(ctx,
 		`update im_device
-		    set device_type = $2, device_name = $3, platform = $4, os_version = $5, app_version = $6,
-		        status = 'active', last_login_at = now(), last_active_at = now(), updated_at = now()
+		    set user_id = $2, device_type = $3, device_name = $4, platform = $5, os_version = $6, app_version = $7,
+		        status = 'active',
+		        first_login_at = case when user_id <> $2 then now() else first_login_at end,
+		        last_login_at = now(), last_active_at = now(), updated_at = now()
 		  where device_id = $1
 		 returning `+deviceColumns,
-		d.DeviceID, d.DeviceType, d.DeviceName, d.Platform, d.OSVersion, d.AppVersion))
+		d.DeviceID, d.UserID, d.DeviceType, d.DeviceName, d.Platform, d.OSVersion, d.AppVersion))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return updated, errs.Wrap(tx.Commit(ctx))
+	return updated, change, errs.Wrap(tx.Commit(ctx))
 }
 
 // TakeDevice 按 device_id 读设备。

@@ -138,43 +138,89 @@ func TestAuthStoreAccountMapping(t *testing.T) {
 	}
 }
 
-// TestAuthStoreDeviceBinding 验证一台设备只绑一个用户、跨用户被拒、撤销后可恢复。
+// TestAuthStoreDeviceBinding 验证设备允许切换账号：同设备换用户时旧会话/Refresh Token 原子撤销，设备归属转移。
 func TestAuthStoreDeviceBinding(t *testing.T) {
 	db := openAuthnTestDB(t)
 	store := authnFixture(t, db)
 	ctx := context.Background()
 
-	d, err := store.UpsertDevice(ctx, "dev_it_1", newDevice("u_it_alice", "it-device-alice"))
+	d, change, err := store.UpsertDevice(ctx, "dev_it_1", newDevice("u_it_alice", "it-device-alice"))
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
+	}
+	if change != nil {
+		t.Fatalf("first insert change = %+v, want nil", change)
 	}
 	if d.UserID != "u_it_alice" || d.Status != model.DeviceStatusActive {
 		t.Fatalf("device = %+v", d)
 	}
 	// 同设备同用户：复用同一行，不产生第二台设备。
-	again, err := store.UpsertDevice(ctx, "dev_it_2", newDevice("u_it_alice", "it-device-alice"))
+	again, change, err := store.UpsertDevice(ctx, "dev_it_2", newDevice("u_it_alice", "it-device-alice"))
 	if err != nil {
 		t.Fatalf("upsert again: %v", err)
+	}
+	if change != nil {
+		t.Fatalf("same user change = %+v, want nil", change)
 	}
 	if again.ID != d.ID {
 		t.Fatalf("device id changed: %s -> %s", d.ID, again.ID)
 	}
-	// 同设备换用户：拒绝。
-	if _, err := store.UpsertDevice(ctx, "dev_it_3", newDevice("u_it_bob", "it-device-alice")); !errors.Is(err, model.ErrDeviceBoundToOtherUser) {
-		t.Fatalf("err = %v, want ErrDeviceBoundToOtherUser", err)
+
+	expires := time.Now().Add(24 * time.Hour)
+	if err := store.CreateSession(ctx, &model.AuthSession{
+		ID: "sess_it_switch", UserID: "u_it_alice", DeviceID: "it-device-alice",
+		Platform: model.DeviceTypeAndroid, ExpiresAt: expires,
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
 	}
-	// 撤销后原用户重登：记录恢复 active。
-	if _, _, err := store.RevokeDevice(ctx, "u_it_alice", "it-device-alice", "user revoked", time.Now()); err != nil {
+	if err := store.CreateRefreshToken(ctx, &model.RefreshToken{
+		ID: "rt_it_switch", SessionID: "sess_it_switch", UserID: "u_it_alice",
+		DeviceID: "it-device-alice", TokenHash: "hash-it-switch", ExpiresAt: expires,
+	}); err != nil {
+		t.Fatalf("create refresh token: %v", err)
+	}
+
+	// 同设备换用户：允许，旧用户的活跃会话与 Refresh Token 被撤销，设备归属转给新用户。
+	switched, change, err := store.UpsertDevice(ctx, "dev_it_3", newDevice("u_it_bob", "it-device-alice"))
+	if err != nil {
+		t.Fatalf("switch owner: %v", err)
+	}
+	if switched.ID != d.ID || switched.UserID != "u_it_bob" || switched.Status != model.DeviceStatusActive {
+		t.Fatalf("switched device = %+v, want same id owner bob active", switched)
+	}
+	if change == nil || change.PreviousDevice == nil || change.PreviousDevice.UserID != "u_it_alice" {
+		t.Fatalf("ownership change = %+v, want previous owner alice", change)
+	}
+	if len(change.RevokedSessionIDs) != 1 || change.RevokedSessionIDs[0] != "sess_it_switch" {
+		t.Fatalf("revoked sessions = %v, want [sess_it_switch]", change.RevokedSessionIDs)
+	}
+	sess, err := store.TakeSession(ctx, "sess_it_switch")
+	if err != nil {
+		t.Fatalf("take session: %v", err)
+	}
+	if sess.Status != model.SessionStatusRevoked || sess.RevokeReason != "account_switched" {
+		t.Fatalf("old session = %+v, want revoked/account_switched", sess)
+	}
+	rt, err := store.FindRefreshToken(ctx, "hash-it-switch")
+	if err != nil {
+		t.Fatalf("find refresh token: %v", err)
+	}
+	if rt.RevokedAt == nil || rt.RevokeReason != "account_switched" {
+		t.Fatalf("old refresh token = %+v, want revoked/account_switched", rt)
+	}
+
+	// 新用户撤销设备后重新登录：记录恢复 active。
+	if _, _, err := store.RevokeDevice(ctx, "u_it_bob", "it-device-alice", "user revoked", time.Now()); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	revived, err := store.UpsertDevice(ctx, "dev_it_4", newDevice("u_it_alice", "it-device-alice"))
+	revived, _, err := store.UpsertDevice(ctx, "dev_it_4", newDevice("u_it_bob", "it-device-alice"))
 	if err != nil {
 		t.Fatalf("upsert after revoke: %v", err)
 	}
 	if revived.Status != model.DeviceStatusActive {
 		t.Fatalf("status = %s, want active", revived.Status)
 	}
-	list, err := store.ListDevices(ctx, "u_it_alice")
+	list, err := store.ListDevices(ctx, "u_it_bob")
 	if err != nil || len(list) != 1 {
 		t.Fatalf("list devices = %d err=%v", len(list), err)
 	}
@@ -186,7 +232,7 @@ func TestAuthStoreSessionsAndRefresh(t *testing.T) {
 	store := authnFixture(t, db)
 	ctx := context.Background()
 
-	if _, err := store.UpsertDevice(ctx, "dev_s1", newDevice("u_it_alice", "it-device-session")); err != nil {
+	if _, _, err := store.UpsertDevice(ctx, "dev_s1", newDevice("u_it_alice", "it-device-session")); err != nil {
 		t.Fatalf("device: %v", err)
 	}
 	expires := time.Now().Add(24 * time.Hour)
@@ -246,7 +292,7 @@ func TestAuthStoreRevokeDeviceCascades(t *testing.T) {
 	store := authnFixture(t, db)
 	ctx := context.Background()
 
-	if _, err := store.UpsertDevice(ctx, "dev_c1", newDevice("u_it_alice", "it-device-cascade")); err != nil {
+	if _, _, err := store.UpsertDevice(ctx, "dev_c1", newDevice("u_it_alice", "it-device-cascade")); err != nil {
 		t.Fatalf("device: %v", err)
 	}
 	expires := time.Now().Add(time.Hour)

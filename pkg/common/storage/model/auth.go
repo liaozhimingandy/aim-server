@@ -8,10 +8,9 @@ import (
 // 认证域的存储层语义错误：由 model 统一声明，pg 实现与业务层共同引用，
 // 避免业务层为了判断「未找到」而依赖具体数据库实现。
 var (
-	ErrNotFound               = errors.New("model: record not found")
-	ErrDeviceBoundToOtherUser = errors.New("model: device already bound to another user")
-	ErrRefreshTokenReused     = errors.New("model: refresh token already used")
-	ErrStateConflict          = errors.New("model: state transition conflict")
+	ErrNotFound           = errors.New("model: record not found")
+	ErrRefreshTokenReused = errors.New("model: refresh token already used")
+	ErrStateConflict      = errors.New("model: state transition conflict")
 )
 
 // 设备类型与状态常量：与迁移 0012 的 check 约束保持一致。
@@ -54,6 +53,14 @@ type Device struct {
 	LastActiveAt time.Time
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+// DeviceOwnershipChange 描述同一 device_id 从一个用户切换到另一个用户时的原子结果：
+// 旧用户在该设备上的会话与 Refresh Token 已在同一存储事务中撤销，业务层据此补吊销缓存并踢下线。
+// 设备允许切换账号，但同一时间只保留当前登录用户这一条有效归属。
+type DeviceOwnershipChange struct {
+	PreviousDevice    *Device
+	RevokedSessionIDs []string
 }
 
 // IsMobile 表示该设备类型是否允许直接使用 Logto 登录。

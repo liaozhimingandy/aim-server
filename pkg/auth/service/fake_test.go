@@ -111,25 +111,43 @@ func (f *fakeStore) SaveUserSettings(_ context.Context, userID string, values ma
 	return doc, nil
 }
 
-func (f *fakeStore) UpsertDevice(_ context.Context, id string, d *model.Device) (*model.Device, error) {
+func (f *fakeStore) UpsertDevice(_ context.Context, id string, d *model.Device) (*model.Device, *model.DeviceOwnershipChange, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	now := time.Now()
 	if cur, ok := f.devices[d.DeviceID]; ok {
+		var change *model.DeviceOwnershipChange
 		if cur.UserID != d.UserID {
-			return nil, model.ErrDeviceBoundToOtherUser
+			prev := *cur
+			change = &model.DeviceOwnershipChange{PreviousDevice: &prev}
+			for sid, sess := range f.sessions {
+				if sess.DeviceID == d.DeviceID && sess.UserID == prev.UserID && sess.Status == model.SessionStatusActive {
+					sess.Status = model.SessionStatusRevoked
+					sess.RevokedAt = &now
+					sess.RevokeReason = "account_switched"
+					change.RevokedSessionIDs = append(change.RevokedSessionIDs, sid)
+				}
+			}
+			for _, rt := range f.refresh {
+				if rt.DeviceID == d.DeviceID && rt.UserID == prev.UserID && rt.RevokedAt == nil {
+					rt.RevokedAt = &now
+					rt.RevokeReason = "account_switched"
+				}
+			}
+			cur.UserID = d.UserID
+			cur.FirstLoginAt = now
 		}
 		cur.DeviceType, cur.DeviceName, cur.Platform = d.DeviceType, d.DeviceName, d.Platform
 		cur.OSVersion, cur.AppVersion, cur.Status = d.OSVersion, d.AppVersion, model.DeviceStatusActive
-		cur.LastLoginAt = time.Now()
-		return cur, nil
+		cur.LastLoginAt, cur.LastActiveAt = now, now
+		return cur, change, nil
 	}
-	now := time.Now()
 	dev := *d
 	dev.ID = id
 	dev.Status = model.DeviceStatusActive
 	dev.FirstLoginAt, dev.LastLoginAt, dev.LastActiveAt = now, now, now
 	f.devices[dev.DeviceID] = &dev
-	return &dev, nil
+	return &dev, nil, nil
 }
 
 func (f *fakeStore) TakeDevice(_ context.Context, deviceID string) (*model.Device, error) {
@@ -591,29 +609,45 @@ func TestExchangeLogtoPropagatesVerificationFailure(t *testing.T) {
 	}
 }
 
-func TestExchangeLogtoRejectsDeviceBoundToAnotherUser(t *testing.T) {
+func TestExchangeLogtoSwitchesDeviceToAnotherUser(t *testing.T) {
 	svc, store, rev, kick, reg := newTestService(t, &stubLogto{sub: "logto-sub-1"})
 	first, err := svc.ExchangeLogto(context.Background(), "t", mobileInput("shared-device-01"))
 	if err != nil {
 		t.Fatalf("first exchange: %v", err)
 	}
-	// 换一个 Logto 账户使用同一 device_id：必须拒绝，避免设备被悄悄"过户"。
-	// 复用同一个 store 以模拟同一数据库。
+	// 换一个 Logto 账户使用同一 device_id：允许切换账号，旧账号会话立即失效，设备归属转给新账号。
 	other := New(store, rev, reg, kick, &stubLogto{sub: "logto-sub-2"},
 		mustSigner(t), Config{AutoProvision: true, NewUserID: func() string { return "u_other_user" }})
-	if _, err := other.ExchangeLogto(context.Background(), "t", mobileInput("shared-device-01")); !errors.Is(err, ErrDeviceBound) {
-		t.Fatalf("err = %v, want ErrDeviceBound", err)
+	second, err := other.ExchangeLogto(context.Background(), "t", mobileInput("shared-device-01"))
+	if err != nil {
+		t.Fatalf("second exchange on same device: %v", err)
 	}
-	// 原账户继续可用，设备未被抢走。
-	if _, err := svc.ExchangeLogto(context.Background(), "t", mobileInput("shared-device-01")); err != nil {
-		t.Fatalf("owner exchange after conflict: %v", err)
+	if second.UserID != "u_other_user" {
+		t.Fatalf("second user = %q, want u_other_user", second.UserID)
 	}
 	dev, err := store.TakeDevice(context.Background(), first.DeviceID)
 	if err != nil {
 		t.Fatalf("take device: %v", err)
 	}
-	if dev.UserID != first.UserID || dev.Status != model.DeviceStatusActive {
-		t.Fatalf("device = %+v, want owner %s active", dev, first.UserID)
+	if dev.UserID != "u_other_user" || dev.Status != model.DeviceStatusActive {
+		t.Fatalf("device = %+v, want new owner u_other_user active", dev)
+	}
+	// 旧账号会话：已进入撤销黑名单，Access Token 无法继续通过认证。
+	if !rev.ids[first.SessionID] {
+		t.Fatalf("old session %s was not marked revoked", first.SessionID)
+	}
+	if _, err := svc.Authenticate(context.Background(), first.AccessToken); !errors.Is(err, ErrSessionRevoked) {
+		t.Fatalf("old access token authenticate err = %v, want ErrSessionRevoked", err)
+	}
+	// 旧账号 Refresh Token 已撤销，不能继续换取令牌。
+	if _, err := svc.Refresh(context.Background(), first.RefreshToken, first.DeviceID); err == nil {
+		t.Fatal("old refresh token must be rejected after account switch")
+	}
+	if _, err := svc.Authenticate(context.Background(), second.AccessToken); err != nil {
+		t.Fatalf("new access token authenticate: %v", err)
+	}
+	if len(kick.platforms) == 0 {
+		t.Fatal("expected old account websocket to be kicked")
 	}
 }
 

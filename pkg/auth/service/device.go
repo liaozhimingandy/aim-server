@@ -145,6 +145,35 @@ func (s *Service) enforceSingleDeviceLogin(ctx context.Context, userID string, k
 	return nil
 }
 
+// revokePreviousDeviceOwner 在同一 device_id 被新账号登录时，补做旧账号的令牌吊销与实时下线。
+// 会话与 Refresh Token 已在 UpsertDevice 事务中撤销；这里把被撤销的会话写入黑名单、踢掉旧账号连接并记录安全事件。
+func (s *Service) revokePreviousDeviceOwner(ctx context.Context, change *model.DeviceOwnershipChange) error {
+	if change == nil || change.PreviousDevice == nil {
+		return nil
+	}
+	prev := change.PreviousDevice
+	now := s.now()
+	if s.revocation != nil && len(change.RevokedSessionIDs) > 0 {
+		if err := s.revocation.MarkRevoked(ctx, change.RevokedSessionIDs, s.tokens.AccessTTL()); err != nil {
+			return err
+		}
+	}
+	s.kick(ctx, prev.UserID, map[int]struct{}{s.platformIDForDevice(prev): {}})
+	s.notifyDeviceEvent(prev.UserID, "revoked", prev)
+	s.notifyAccountEvent(accountnotify.Event{
+		EventID:    accountnotify.DeviceRevokedEventID(prev.UserID, prev.DeviceID, now),
+		Type:       accountnotify.EventDeviceRevoked,
+		UserID:     prev.UserID,
+		DeviceID:   prev.DeviceID,
+		DeviceType: prev.DeviceType,
+		DeviceName: prev.DeviceName,
+		Platform:   prev.Platform,
+		Source:     accountnotify.SourceAuthDevic,
+		OccurredAt: now,
+	})
+	return nil
+}
+
 // RevokeDevice 撤销指定设备：撤销其全部会话、失效 Refresh Token、关闭对应 WebSocket。
 // 撤销后该设备再连 WS 会在 ParseToken 阶段被拒绝（会话已进撤销黑名单）。
 func (s *Service) RevokeDevice(ctx context.Context, userID, deviceID, reason string) error {
