@@ -1,5 +1,9 @@
 # 						AIM配置文件说明以及常用配置修改说明
 
+> 配置优先级统一为：**程序默认值 < config 文件 < ENV 环境变量**。ENV 为空字符串或纯空白时视为未设置，保留 config 文件值。完整部署说明见 `docs/CONFIGURATION.md`；Docker Compose 部署见 `deploy/standalone/README.md`（镜像构建时把本目录 `config/` 打包进 `/aim-server/config`，Compose 不再挂载配置文件，仅通过必填/可选 ENV 覆盖）。完整环境变量清单见文档库 `D:\temp\im\docs-aim\docs\deployment\environment-variables.md`。
+>
+> 生产环境中的 `share.yml#secret`、`postgres.yml#password`、`object-storage.yml#secretAccessKey`、`aim-rtc.yml` 的 LiveKit 密钥必须通过 ENV / Secret 注入，禁止写死在仓库或镜像。
+
 ## 配置文件说明
 
 | Configuration File              | Description                                                  |

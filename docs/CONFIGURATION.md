@@ -2,6 +2,27 @@
 
 配置文件位于 `config/`，每个服务读取自己那一份 `aim-*.yml` 以及若干共享文件。所有服务均需 `-c <config 目录>`。
 
+## 0. 配置优先级与加载流程
+
+所有服务统一通过 `pkg/common/config.LoadConfig` 加载配置，优先级从低到高固定为：
+
+```text
+程序默认值（pkg/common/config/defaults.go）
+        ↓ 被覆盖
+config 文件（*.yml）
+        ↓ 被覆盖
+ENV 环境变量（最高）
+```
+
+- **程序默认值**：仅在 config 文件未配置且 ENV 未设置时使用，避免缺键导致零值。
+- **config 文件**：保留现有 YAML 结构；镜像构建时把仓库根目录 `config/` 打包到 `/aim-server/config`，standalone Compose 不再挂载配置文件。
+- **ENV 覆盖**：Go 加载器直接读取环境变量覆盖对应键（支持嵌套键、整数、布尔、字符串、列表）；同一配置项同时存在不带前缀的部署变量（如 `POSTGRES_HOST`）和旧前缀变量（如 `AIMENV_POSTGRES_HOST`）时，以不带前缀的部署变量优先。
+- **空字符串/纯空白 = 未设置**：不会覆盖 config 文件，也不会把配置清空。
+- **非法类型/缺失必填凭据/格式错误**：启动阶段直接失败并指出配置路径和对应 ENV 名称；不会静默使用错误配置。
+- `deploy/standalone/entrypoint.sh` 只调用 `check-component -config-only` 校验配置并启动服务，**不再渲染或改写 config 文件**。
+
+容器部署的目录结构、`.env.example`、常用 ENV 参考表与故障排查见 [`deploy/standalone/README.md`](../deploy/standalone/README.md)。
+
 ## 1. 文件清单
 
 | 文件 | 作用 |
@@ -82,36 +103,40 @@ static:
 
 ## 6. PostgreSQL 环境变量覆盖
 
-`postgres.yml` 中每个键都可被环境变量覆盖，变量名为 `AIMENV_POSTGRES_` + 键名的大写下划线形式，优先级高于配置文件，且 yml 中缺失的键同样可以被注入：
+`postgres.yml` 中每个键都可被环境变量覆盖，优先级高于配置文件，且 yml 中缺失的键同样可以被注入。部署模板优先使用不带前缀的 `POSTGRES_*`；历史 `AIMENV_POSTGRES_*` 保持兼容，同名时 `POSTGRES_*` 优先：
 
-| 键 | 环境变量 | 说明 |
-| --- | --- | --- |
-| `enable` | `AIMENV_POSTGRES_ENABLE` | 是否启用 PG 存储 |
-| `host` | `AIMENV_POSTGRES_HOST` | 数据库地址 |
-| `port` | `AIMENV_POSTGRES_PORT` | 端口（PG 19 隔离环境为 `15432`） |
-| `database` | `AIMENV_POSTGRES_DATABASE` | 库名 |
-| `username` | `AIMENV_POSTGRES_USERNAME` | 用户 |
-| `password` | `AIMENV_POSTGRES_PASSWORD` | 密码 |
-| `sslMode` | `AIMENV_POSTGRES_SSL_MODE` | `disable` / `require` / `verify-full` |
-| `maxOpenConns` | `AIMENV_POSTGRES_MAX_OPEN_CONNS` | 连接池上限 |
-| `maxIdleConns` | `AIMENV_POSTGRES_MAX_IDLE_CONNS` | 空闲连接数 |
-| `connMaxLifeTime` | `AIMENV_POSTGRES_CONN_MAX_LIFE_TIME` | 连接最长存活（分钟） |
-| `connMaxIdleTime` | `AIMENV_POSTGRES_CONN_MAX_IDLE_TIME` | 连接最长空闲（分钟） |
-| `migrateOnStart` | `AIMENV_POSTGRES_MIGRATE_ON_START` | 启动时自动执行迁移 SQL |
+| 键 | 环境变量（优先） | 兼容旧变量 | 说明 |
+| --- | --- | --- | --- |
+| `enable` | `POSTGRES_ENABLE` | `AIMENV_POSTGRES_ENABLE` | 是否启用 PG 存储 |
+| `host` | `POSTGRES_HOST` | `AIMENV_POSTGRES_HOST` | 数据库地址 |
+| `port` | `POSTGRES_PORT` | `AIMENV_POSTGRES_PORT` | 端口（PG 19 隔离环境为 `15432`） |
+| `database` | `POSTGRES_DATABASE` | `AIMENV_POSTGRES_DATABASE` | 库名 |
+| `username` | `POSTGRES_USERNAME` | `AIMENV_POSTGRES_USERNAME` | 用户 |
+| `password` | `POSTGRES_PASSWORD` | `AIMENV_POSTGRES_PASSWORD` | 密码（必填，不得写死仓库） |
+| `sslMode` | `POSTGRES_SSL_MODE` | `AIMENV_POSTGRES_SSL_MODE` | `disable` / `require` / `verify-full` |
+| `sslRootCert` | `POSTGRES_SSL_ROOT_CERT` | `AIMENV_POSTGRES_SSL_ROOT_CERT` | 服务端 CA 路径 |
+| `maxOpenConns` | `POSTGRES_MAX_OPEN_CONNS` | `AIMENV_POSTGRES_MAX_OPEN_CONNS` | 连接池上限 |
+| `maxIdleConns` | `POSTGRES_MAX_IDLE_CONNS` | `AIMENV_POSTGRES_MAX_IDLE_CONNS` | 空闲连接数 |
+| `connMaxLifeTime` | `POSTGRES_CONN_MAX_LIFE_TIME` | `AIMENV_POSTGRES_CONN_MAX_LIFE_TIME` | 连接最长存活（分钟） |
+| `connMaxIdleTime` | `POSTGRES_CONN_MAX_IDLE_TIME` | `AIMENV_POSTGRES_CONN_MAX_IDLE_TIME` | 连接最长空闲（分钟） |
+| `migrateOnStart` | `POSTGRES_MIGRATE_ON_START` | `AIMENV_POSTGRES_MIGRATE_ON_START` | 启动时自动执行迁移 SQL |
 
-示例：
+示例（空字符串不会覆盖 yml，要恢复 yml 值请取消设置变量或设为空）：
 
 ```bash
-export AIMENV_POSTGRES_HOST=127.0.0.1
-export AIMENV_POSTGRES_PORT=15432
-export AIMENV_POSTGRES_MAX_OPEN_CONNS=20
+export POSTGRES_HOST=127.0.0.1
+export POSTGRES_PORT=15432
+export POSTGRES_PASSWORD='<从安全渠道注入>'
+export POSTGRES_MAX_OPEN_CONNS=20
 ```
 
-覆盖逻辑在 `pkg/common/config/postgres_env.go` 中显式绑定，回归测试见 `postgres_env_test.go`。
+覆盖绑定在 `pkg/common/config/postgres_env.go`，加载与优先级逻辑在 `pkg/common/config/load_config.go`；回归测试见 `postgres_env_test.go` 与 `load_config_priority_test.go`。
+
+其它共享配置同样支持部署变量覆盖：`LOG_LEVEL` / `LOG_JSON`（`log.yml`）、`REDIS_*`（`redis.yml`）、`KAFKA_*` 与 `KAFKA_TLS_*`（`kafka.yml`）、`S3_*`（`object-storage.yml`）、`SHARE_SECRET` / `IM_ADMIN_USER_ID` / `AIM_TEAM_USER_ID`（`share.yml`）、`AIM_CRON_*`（`aim-crontask.yml`）。完整列表以 `pkg/common/config/deploy_env.go` 与 `deploy/standalone/README.md` 为准。
 
 ## 7. RTC / LiveKit 环境变量
 
-`aim-rtc.yml` 的环境变量前缀为 `RTC`（不是 `AIMENV_AIM_RTC`），连接地址和密钥禁止写死在配置文件里。环境变量优先级高于 `config/aim-rtc.yml`，容器部署时由 `deploy/standalone/entrypoint.sh` 渲染到 `/aim-server/config/aim-rtc.yml`。
+`aim-rtc.yml` 的环境变量前缀为 `RTC`（不是 `AIMENV_AIM_RTC`），连接地址和密钥禁止写死在配置文件里。环境变量优先级高于 `config/aim-rtc.yml`，由 Go 配置加载器在启动时直接覆盖对应字段；容器直接使用镜像内置 `/aim-server/config/aim-rtc.yml`，Compose 不挂载配置文件。
 
 | 键 | 环境变量 | 说明 |
 | --- | --- | --- |

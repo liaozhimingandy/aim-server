@@ -357,7 +357,7 @@ prometheus:
 - `config/share.yml`：`rpcRegisterName.qr: qr`
 - `config/discovery.yml`：`static.services.qr: [ "127.0.0.1:10340" ]`
 - `start-config.yml`：`serviceBinaries` 增加 `aim-rpc-qr: 1`
-- 单容器部署脚本（`deploy/standalone/entrypoint.sh`、生产运行时入口脚本）渲染 `share.yml` 时必须包含 `qr: qr`
+- 单容器部署使用镜像内置的 `/aim-server/config/share.yml`（来自仓库根 `config/`），已包含 `rpcRegisterName.qr: qr`；入口脚本不再渲染 YAML，Compose 不挂载配置文件，由 Go 配置加载器读取镜像内置配置
 
 环境变量：
 

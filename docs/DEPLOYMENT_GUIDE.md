@@ -57,14 +57,22 @@ done
 
 配置文件目录通过 `-c <config 目录>` 传入，每个服务读取自己的 `aim-*.yml` 与共享文件。完整键说明见 `docs/CONFIGURATION.md`，此处只列部署必改项。
 
+统一配置优先级：**程序默认值 < config 文件 < ENV 环境变量**。ENV 为空字符串或纯空白时视为未设置，保留 config 文件值；加载入口为 `pkg/common/config/load_config.go`，所有服务一致。镜像构建时会把仓库根目录 `config/` 打包进 `/aim-server/config`；standalone Compose 不再挂载配置文件，只保留必填 ENV，并在启动时校验配置后直接使用镜像内置 config。
+
+用户通常只需在 `deploy/standalone/.env` 配置镜像、外部依赖地址和必填凭据；端口、连接池、topic、日志格式等默认值放在 `config/*.yml`，需要时用 ENV 覆盖对应项即可：
+
+```bash
+LOG_LEVEL=6 POSTGRES_HOST=10.0.0.10 docker compose up -d
+```
+
 | 文件 | 必改项 |
 | --- | --- |
-| `share.yml` | `secret`（客户端注册/管理员 token 共享密钥）、`imAdminUserID` |
+| `share.yml` | `secret`（通过 `SHARE_SECRET` 注入）、`imAdminUserID` |
 | `discovery.yml` | `enable: static` 与 `static.services` 全部地址（键名与 `RpcRegisterName` 一致） |
-| `postgres.yml` | `host` / `port` / `database` / `username` / `password` |
+| `postgres.yml` | `host` / `port` / `database` / `username` / `password`（密码通过 `POSTGRES_PASSWORD` 注入） |
 | `redis.yml` | 地址、密码、DB 号 |
 | `kafka.yml` | `address`、三个 topic 与消费组名 |
-| `object-storage.yml` | `endpoint`、`accessKeyID`、`secretAccessKey`、`bucket`、`publicRead`、`publicEndpoint` |
+| `object-storage.yml` | `endpoint`、`accessKeyID`、`secretAccessKey`、`bucket`、`publicRead`、`publicEndpoint`（凭据通过 `S3_ACCESS_KEY` / `S3_SECRET_KEY` 注入） |
 | `log.yml` | `storageLocation`（日志目录），生产建议 JSON 格式 + 按天轮转 |
 | `aim-api.yml` | 监听端口、Logto 认证参数、压缩级别 |
 | `aim-rtc.yml` | LiveKit 连接地址与密钥（推荐通过 `RTC_*` 环境变量注入，见下文） |
@@ -72,24 +80,37 @@ done
 
 ### PostgreSQL 环境变量覆盖
 
-`postgres.yml` 的所有键都可被环境变量覆盖，优先级高于配置文件，可注入 yml 中不存在的键：
+`postgres.yml` 的所有键都可被环境变量覆盖，优先级高于配置文件，可注入 yml 中不存在的键。部署模板优先使用不带前缀的 `POSTGRES_*`，旧的 `AIMENV_POSTGRES_*` 继续兼容，同名时 `POSTGRES_*` 优先：
 
-| 键 | 环境变量 |
-| --- | --- |
-| `enable` | `AIMENV_POSTGRES_ENABLE` |
-| `host` | `AIMENV_POSTGRES_HOST` |
-| `port` | `AIMENV_POSTGRES_PORT` |
-| `database` | `AIMENV_POSTGRES_DATABASE` |
-| `username` | `AIMENV_POSTGRES_USERNAME` |
-| `password` | `AIMENV_POSTGRES_PASSWORD` |
-| `sslMode` | `AIMENV_POSTGRES_SSL_MODE` |
-| `maxOpenConns` | `AIMENV_POSTGRES_MAX_OPEN_CONNS` |
-| `maxIdleConns` | `AIMENV_POSTGRES_MAX_IDLE_CONNS` |
-| `connMaxLifeTime` | `AIMENV_POSTGRES_CONN_MAX_LIFE_TIME`（分钟） |
-| `connMaxIdleTime` | `AIMENV_POSTGRES_CONN_MAX_IDLE_TIME`（分钟） |
-| `migrateOnStart` | `AIMENV_POSTGRES_MIGRATE_ON_START` |
+| 键 | 环境变量（优先） | 兼容旧变量 |
+| --- | --- | --- |
+| `enable` | `POSTGRES_ENABLE` | `AIMENV_POSTGRES_ENABLE` |
+| `host` | `POSTGRES_HOST` | `AIMENV_POSTGRES_HOST` |
+| `port` | `POSTGRES_PORT` | `AIMENV_POSTGRES_PORT` |
+| `database` | `POSTGRES_DATABASE` | `AIMENV_POSTGRES_DATABASE` |
+| `username` | `POSTGRES_USERNAME` | `AIMENV_POSTGRES_USERNAME` |
+| `password` | `POSTGRES_PASSWORD` | `AIMENV_POSTGRES_PASSWORD` |
+| `sslMode` | `POSTGRES_SSL_MODE` | `AIMENV_POSTGRES_SSL_MODE` |
+| `maxOpenConns` | `POSTGRES_MAX_OPEN_CONNS` | `AIMENV_POSTGRES_MAX_OPEN_CONNS` |
+| `maxIdleConns` | `POSTGRES_MAX_IDLE_CONNS` | `AIMENV_POSTGRES_MAX_IDLE_CONNS` |
+| `connMaxLifeTime` | `POSTGRES_CONN_MAX_LIFE_TIME`（分钟） | `AIMENV_POSTGRES_CONN_MAX_LIFE_TIME` |
+| `connMaxIdleTime` | `POSTGRES_CONN_MAX_IDLE_TIME`（分钟） | `AIMENV_POSTGRES_CONN_MAX_IDLE_TIME` |
+| `migrateOnStart` | `POSTGRES_MIGRATE_ON_START` | `AIMENV_POSTGRES_MIGRATE_ON_START` |
 
 连接池参数在 `pg.Open` 中真实生效（`MaxConnLifetime` / `MaxConnIdleTime` 均转换为 pgx 配置），不再是"配置了但没使用"的装饰项。
+
+### Redis / Kafka / 对象存储 / 其它部署变量
+
+| 文件 | 主要 ENV 覆盖项 |
+| --- | --- |
+| `redis.yml` | `REDIS_ADDRESS`、`REDIS_USERNAME`、`REDIS_PASSWORD`、`REDIS_MODE`、`REDIS_DB`、`REDIS_MAX_RETRY`、`REDIS_POOL_SIZE` |
+| `kafka.yml` | `KAFKA_ADDRESS`、`KAFKA_USERNAME`、`KAFKA_PASSWORD`、`KAFKA_COMPRESS_TYPE`、`KAFKA_TO_*_TOPIC`、`KAFKA_TO_*_GROUP_ID`、`KAFKA_TLS_ENABLE` 等 |
+| `object-storage.yml` | `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`、`S3_REGION`、`S3_BUCKET`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`、`S3_FORCE_PATH_STYLE`、`S3_PUBLIC_READ` |
+| `log.yml` | `LOG_LEVEL`（6 调试 / 3 生产）、`LOG_JSON`、`LOG_STDOUT`、`LOG_STORAGE_LOCATION` |
+| `share.yml` | `SHARE_SECRET`、`IM_ADMIN_USER_ID`、`AIM_TEAM_USER_ID` |
+| `aim-crontask.yml` | `AIM_CRON_EXECUTE_TIME`、`AIM_CRON_RETAIN_CHAT_RECORDS`、`AIM_CRON_FILE_EXPIRE_TIME`、`AIM_CRON_SDKLOG_EXPIRE_TIME`、`AIM_CRON_DELETE_OBJECT_TYPES`、`AIM_CRON_SDKLOG_OBJECT_TYPES` |
+
+启动阶段会校验必填凭据、端口/地址格式、URL scheme 与数值范围；缺失或仍为占位值时直接失败并指出对应 ENV 名称。
 
 ### RTC / LiveKit 环境变量覆盖
 
@@ -113,7 +134,7 @@ done
 
 ```bash
 # 1) 基础设施（示例：容器）
-docker run -d --name aim-pg19 -e POSTGRES_USER=aim -e POSTGRES_PASSWORD=aim123 \
+docker run -d --name aim-pg19 -e POSTGRES_USER=aim -e POSTGRES_PASSWORD='replace-with-strong-password' \
   -e POSTGRES_DB=aim -p 15432:5432 postgres:19
 docker run -d --name aim-redis -p 6379:6379 redis:7
 # Kafka / RustFS 按团队镜像部署，端口与 kafka.yml、object-storage.yml 保持一致
@@ -184,6 +205,8 @@ services:
 
 容器内 `discovery.yml` 必须写容器网络内可达地址（如 `aim-rpc-user:10320`），写宿主机 `127.0.0.1` 会导致 RPC 调用全部失败。
 
+完整单容器编排请直接使用 `deploy/standalone/docker-compose.yml`：它不挂载任何 config，直接使用镜像内置 `/aim-server/config`（构建时来自仓库根 `config/`）；Compose 只声明必填 ENV，其他可选覆盖项通过 `.env`（`env_file`）传入，入口只校验并启动，不再渲染 YAML。上面的最小片段仅用于说明单服务二进制如何挂载配置；生产不要照搬把 10002 直接发布到公网。
+
 ## 6. 首次启动与数据库迁移
 
 - 迁移脚本位于 `pkg/common/storage/database/pg/migrations/`，通过 `go:embed` 打包进二进制。
@@ -206,14 +229,14 @@ services:
 ss -lntp | grep -E '10001|10002|10140|10170|10200|10220|10240|10260|10280|10300|10320|10340|12340'
 
 # 2) 数据库自检
-psql "postgres://aim:aim123@127.0.0.1:15432/aim?sslmode=disable" \
+psql "postgres://aim:<POSTGRES_PASSWORD>@127.0.0.1:15432/aim?sslmode=disable" \
   -c "select current_setting('server_version')" \
   -c "select version from schema_migrations order by version"
 
-# 3) 管理员 token + 发一条消息（API 侧最小闭环）
+# 3) 管理员 token + 发一条消息（API 侧最小闭环，secret 请用 SHARE_SECRET 或 share.yml 中的真实值替换）
 curl -s -X POST http://127.0.0.1:10002/auth/get_admin_token \
   -H 'Content-Type: application/json' \
-  -d '{"secret":"<share.yml 的 secret>","userID":"imAdmin"}'
+  -d '{"secret":"<SHARE_SECRET>","userID":"imAdmin"}'
 ```
 
 隔离环境已配套端到端脚本（`p06-harness`），11 个阶段覆盖 WS 登录、单聊收发、投递幂等、重复消息、离线拉取、媒体上传下载、群聊 fanout、多端、已读、断线重连。验收标准：全部 `FAIL/ERROR = 0`，且 `messages` 表行数等于 `distinct server_msg_id` 行数、`msg_idempotency` 中 `status='PERSISTED'` 比例 100%。

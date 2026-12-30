@@ -2,8 +2,10 @@
 # 对象存储桶巡检：确认全项目只有项目桶（默认 aim），没有域名桶/垃圾桶。
 #
 # 用法（宿主机，Docker 可用）：
-#   sh deploy/standalone/scripts/check_object_storage.sh
-#   EXPECTED=aim RUSTFS_NETWORK=aim-server_aim sh deploy/standalone/scripts/check_object_storage.sh
+#   RUSTFS_ACCESS_KEY='<access-key>' RUSTFS_SECRET_KEY='<secret-key>' \
+#     sh deploy/standalone/scripts/check_object_storage.sh
+#   EXPECTED=aim RUSTFS_NETWORK=aim-server_aim RUSTFS_ACCESS_KEY=... RUSTFS_SECRET_KEY=... \
+#     sh deploy/standalone/scripts/check_object_storage.sh
 #
 # 退出码：0 = 只有一个项目桶；1 = 发现额外桶。
 #
@@ -13,8 +15,10 @@ set -eu
 EXPECTED="${EXPECTED:-aim}"
 NETWORK="${RUSTFS_NETWORK:-aim-server_aim}"
 ENDPOINT="${RUSTFS_ENDPOINT:-http://rustfs:9000}"
-AWS_ACCESS_KEY_ID="${RUSTFS_ACCESS_KEY:-root}"
-AWS_SECRET_ACCESS_KEY="${RUSTFS_SECRET_KEY:-aim12345}"
+: "${RUSTFS_ACCESS_KEY:?缺少 RUSTFS_ACCESS_KEY，请通过环境变量提供（不要写死在脚本里）}"
+: "${RUSTFS_SECRET_KEY:?缺少 RUSTFS_SECRET_KEY，请通过环境变量提供（不要写死在脚本里）}"
+AWS_ACCESS_KEY_ID="$RUSTFS_ACCESS_KEY"
+AWS_SECRET_ACCESS_KEY="$RUSTFS_SECRET_KEY"
 AWS_DEFAULT_REGION="${RUSTFS_REGION:-us-east-1}"
 
 echo "== 巡检对象存储桶（期望只有 ${EXPECTED}）=="

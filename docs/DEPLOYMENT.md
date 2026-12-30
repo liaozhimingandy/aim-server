@@ -72,6 +72,8 @@ $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
 
 ## 5. 配置与静态服务发现
 
+配置加载优先级统一为：**程序默认值 < config 文件 < ENV 环境变量**。ENV 为空字符串按未设置处理，保留 config 文件值。Docker 单服务部署见 `deploy/standalone/`：镜像构建时把仓库根目录 `config/` 打包到 `/aim-server/config`，Compose 不再挂载配置文件，只声明必须填写的 ENV，其他覆盖项通过 `.env` 传入；入口脚本只校验并启动服务，不再渲染 YAML。详细说明见 `deploy/standalone/README.md`、`docs/CONFIGURATION.md` 第 0 节以及文档库环境变量清单 `D:\temp\im\docs-aim\docs\deployment\environment-variables.md`。
+
 - 入口：`config/discovery.yml`，`enable: static` + `static.services` 映射。
 - 各 RPC 客户端均通过该映射直连，不再访问 etcd。
 - 修改端口或地址时必须同步更新：

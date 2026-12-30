@@ -1,7 +1,17 @@
 name: aim-server
 
-# 只部署 AIM Server。PostgreSQL / Redis / Kafka / RustFS 由外部独立部署，
-# 地址和凭证全部通过同目录下的 .env 注入，不在本文件里启动任何中间件。
+# 只部署 AIM Server。PostgreSQL / Redis / Kafka / RustFS 由外部独立部署。
+#
+# 配置来源（优先级由 Go 配置加载器统一实现）：
+#   程序默认值 < 镜像内置 /aim-server/config/*.yml < ENV 环境变量
+#
+# 说明：
+# - 构建镜像时已把仓库根目录 config/ 打进 /aim-server/config，Compose 不再挂载配置文件；
+# - 环境变量未设置时，程序直接使用镜像内置 config 文件中的默认值；
+# - docker-compose.yml 只声明必须填写的变量（未填写时 Compose 直接报错）；
+# - 其他可选覆盖项写在 .env 中即可，env_file 会把 .env 的全部键传入容器，
+#   未设置的变量不会传递；完整变量清单见：
+#   https://github.com/liaozhimingandy/docs-aim/blob/main/docs/deployment/environment-variables.md
 services:
   aim-server:
     image: ${AIM_SERVER_IMAGE:-registry.cn-hangzhou.aliyuncs.com/liaozhiming/aim-server:sha-5dc3f9}
@@ -10,107 +20,45 @@ services:
     init: true
     stop_grace_period: 30s
 
+    # 可选的本地 .env：变量原样传入容器，程序只读取自己支持的键。
+    # 必填变量同时在这里通过 ${VAR:?} 做 Compose 级别校验，避免启动到一半才失败。
+    env_file:
+      - path: .env
+        required: false
+
     environment:
       TZ: ${TZ:-Asia/Shanghai}
 
-      # PostgreSQL
-      POSTGRES_HOST: ${POSTGRES_HOST:?请在 .env 中设置 POSTGRES_HOST}
-      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
-      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-aim}
-      POSTGRES_USERNAME: ${POSTGRES_USERNAME:-aim}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
-      POSTGRES_SSL_MODE: ${POSTGRES_SSL_MODE:-disable}
-      # 数据库服务端 CA 证书（容器内路径）。配置后才可能做到 verify-full。
-      POSTGRES_SSL_ROOT_CERT: ${POSTGRES_SSL_ROOT_CERT:-}
-      POSTGRES_MAX_OPEN_CONNS: ${POSTGRES_MAX_OPEN_CONNS:-10}
-      POSTGRES_MAX_IDLE_CONNS: ${POSTGRES_MAX_IDLE_CONNS:-2}
-      POSTGRES_CONN_MAX_LIFE_TIME: ${POSTGRES_CONN_MAX_LIFE_TIME:-30}
-      POSTGRES_CONN_MAX_IDLE_TIME: ${POSTGRES_CONN_MAX_IDLE_TIME:-10}
-      POSTGRES_MIGRATE_ON_START: ${POSTGRES_MIGRATE_ON_START:-true}
+      # ---------- 必填（外部依赖地址与凭据） ----------
+      POSTGRES_HOST: ${POSTGRES_HOST:?POSTGRES_HOST 必填：PostgreSQL 主机}
+      POSTGRES_PORT: ${POSTGRES_PORT:?POSTGRES_PORT 必填：PostgreSQL 端口}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必填：PostgreSQL 密码}
+      REDIS_ADDRESS: ${REDIS_ADDRESS:?REDIS_ADDRESS 必填：Redis 地址 host:port}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD 必填：Redis 密码}
+      KAFKA_ADDRESS: ${KAFKA_ADDRESS:?KAFKA_ADDRESS 必填：Kafka 地址}
+      S3_ENDPOINT: ${S3_ENDPOINT:?S3_ENDPOINT 必填：对象存储服务端地址}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:?S3_PUBLIC_ENDPOINT 必填：对象存储客户端访问地址}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY 必填：对象存储 Access Key}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY 必填：对象存储 Secret Key}
+      SHARE_SECRET: ${SHARE_SECRET:?SHARE_SECRET 必填：共享签名密钥}
 
-      # Redis
-      REDIS_ADDRESS: ${REDIS_ADDRESS:?请在 .env 中设置 REDIS_ADDRESS}
-      REDIS_USERNAME: ${REDIS_USERNAME:-}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      REDIS_MODE: ${REDIS_MODE:-standalone}
-      REDIS_DB: ${REDIS_DB:-0}
-      REDIS_MAX_RETRY: ${REDIS_MAX_RETRY:-10}
-      REDIS_POOL_SIZE: ${REDIS_POOL_SIZE:-100}
-
-      # Kafka
-      KAFKA_ADDRESS: ${KAFKA_ADDRESS:?请在 .env 中设置 KAFKA_ADDRESS}
-      KAFKA_USERNAME: ${KAFKA_USERNAME:-}
-      KAFKA_PASSWORD: ${KAFKA_PASSWORD:-}
-      KAFKA_PRODUCER_ACK: ${KAFKA_PRODUCER_ACK:-}
-      KAFKA_COMPRESS_TYPE: ${KAFKA_COMPRESS_TYPE:-none}
-      KAFKA_TO_REDIS_TOPIC: ${KAFKA_TO_REDIS_TOPIC:-toRedis}
-      KAFKA_TO_PG_TOPIC: ${KAFKA_TO_PG_TOPIC:-toPG}
-      KAFKA_TO_DLQ_TOPIC: ${KAFKA_TO_DLQ_TOPIC:-toPG.dlq}
-      KAFKA_TO_PUSH_TOPIC: ${KAFKA_TO_PUSH_TOPIC:-toPush}
-      KAFKA_TO_OFFLINE_PUSH_TOPIC: ${KAFKA_TO_OFFLINE_PUSH_TOPIC:-toOfflinePush}
-      KAFKA_TO_REDIS_GROUP_ID: ${KAFKA_TO_REDIS_GROUP_ID:-redis}
-      KAFKA_TO_PG_GROUP_ID: ${KAFKA_TO_PG_GROUP_ID:-aim-pg}
-      KAFKA_TO_PUSH_GROUP_ID: ${KAFKA_TO_PUSH_GROUP_ID:-push}
-      KAFKA_TO_OFFLINE_PUSH_GROUP_ID: ${KAFKA_TO_OFFLINE_PUSH_GROUP_ID:-push}
-      KAFKA_TLS_ENABLE: ${KAFKA_TLS_ENABLE:-false}
-      KAFKA_TLS_CA_CRT: ${KAFKA_TLS_CA_CRT:-}
-      KAFKA_TLS_CLIENT_CRT: ${KAFKA_TLS_CLIENT_CRT:-}
-      KAFKA_TLS_CLIENT_KEY: ${KAFKA_TLS_CLIENT_KEY:-}
-      KAFKA_TLS_CLIENT_KEY_PWD: ${KAFKA_TLS_CLIENT_KEY_PWD:-}
-      KAFKA_TLS_INSECURE_SKIP_VERIFY: ${KAFKA_TLS_INSECURE_SKIP_VERIFY:-false}
-
-      # RustFS / 任意 S3 兼容对象存储
-      S3_ENDPOINT: ${S3_ENDPOINT:?请在 .env 中设置 S3_ENDPOINT}
-      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
-      S3_REGION: ${S3_REGION:-us-east-1}
-      S3_BUCKET: ${S3_BUCKET:-aim}
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?请在 .env 中设置 S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:?请在 .env 中设置 S3_SECRET_KEY}
-      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
-      S3_PUBLIC_READ: ${S3_PUBLIC_READ:-false}
-
-      # 媒体对象外部访问前缀（写进消息体的稳定地址）。
-      # 必须配置为对外 API 域名，否则会退化为"按请求 Host 推导"，
-      # 从而把内网 IP / 明文 http 写进消息（历史问题）。
-      AIM_OBJECT_URL_PREFIX: ${AIM_OBJECT_URL_PREFIX:-}
-
-      # 定时清理与对象保留策略（由 entrypoint 渲染到 aim-crontask.yml）
-      # 聊天媒体默认保留 15 天，SDK 日志单独保留 28 天；被头像引用的对象不会被清理。
-      AIM_CRON_EXECUTE_TIME: '${AIM_CRON_EXECUTE_TIME:-0 2 * * *}'
-      AIM_CRON_RETAIN_CHAT_RECORDS: ${AIM_CRON_RETAIN_CHAT_RECORDS:-365}
-      AIM_CRON_FILE_EXPIRE_TIME: ${AIM_CRON_FILE_EXPIRE_TIME:-15}
-      AIM_CRON_SDKLOG_EXPIRE_TIME: ${AIM_CRON_SDKLOG_EXPIRE_TIME:-28}
-      AIM_CRON_DELETE_OBJECT_TYPES: '${AIM_CRON_DELETE_OBJECT_TYPES:-["msg-picture","msg-file","msg-voice","msg-video","msg-video-snapshot"]}'
-      AIM_CRON_SDKLOG_OBJECT_TYPES: '${AIM_CRON_SDKLOG_OBJECT_TYPES:-["sdklog"]}'
-
-      # RTC / LiveKit（由 entrypoint 渲染到 aim-rtc.yml）
-      RTC_ENABLE: ${RTC_ENABLE:-true}
+      # ---------- RTC / LiveKit（config/aim-rtc.yml 默认 enable=true） ----------
+      # 默认启用时必须填写；若在 .env 中设置 RTC_ENABLE=false 关闭 RTC，可留空。
+      # 注意：不改 config 时请通过 .env 写 RTC_ENABLE=false（env_file 传入）。
       RTC_LIVEKITURL: ${RTC_LIVEKITURL:-}
-      RTC_LIVEKITAPIURL: ${RTC_LIVEKITAPIURL:-}
       RTC_LIVEKITAPIKEY: ${RTC_LIVEKITAPIKEY:-}
       RTC_LIVEKITAPISECRET: ${RTC_LIVEKITAPISECRET:-}
 
-      # 离线推送（可选；PUSH_ENABLE=none 时关闭）
-      PUSH_ENABLE: ${PUSH_ENABLE:-none}
-      PUSH_GETUI_APPKEY: ${PUSH_GETUI_APPKEY:-}
-      PUSH_GETUI_MASTERSECRET: ${PUSH_GETUI_MASTERSECRET:-}
-      PUSH_GETUI_INTENT: ${PUSH_GETUI_INTENT:-}
-      PUSH_GETUI_CHANNELID: ${PUSH_GETUI_CHANNELID:-}
-      PUSH_GETUI_CHANNELNAME: ${PUSH_GETUI_CHANNELNAME:-}
-      PUSH_JPUSH_APPKEY: ${PUSH_JPUSH_APPKEY:-}
-      PUSH_JPUSH_MASTERSECRET: ${PUSH_JPUSH_MASTERSECRET:-}
-      PUSH_JPUSH_PUSHURL: ${PUSH_JPUSH_PUSHURL:-}
-      PUSH_JPUSH_PUSHINTENT: ${PUSH_JPUSH_PUSHINTENT:-}
+      # 以下为可选覆盖项示例，不在此重复声明；写入 .env 后由 env_file 传入：
+      # POSTGRES_DATABASE / POSTGRES_USERNAME / REDIS_USERNAME / KAFKA_USERNAME
+      # S3_REGION / S3_BUCKET / RTC_ENABLE / RTC_LIVEKITAPIURL / LOG_LEVEL / LOG_JSON
+      # AIM_ENV / AIM_OBJECT_URL_PREFIX / AIM_QR_BASE_URL / PUSH_* / AIM_CRON_* 等
 
-      # AIM 自身
-      SHARE_SECRET: ${SHARE_SECRET:?请在 .env 中设置 SHARE_SECRET}
-      IM_ADMIN_USER_ID: ${IM_ADMIN_USER_ID:-imAdmin}
-      # 二维码/邀请链接前缀，例如 https://aim.alsoapp.com
-      AIM_QR_BASE_URL: ${AIM_QR_BASE_URL:-https://aim.alsoapp.com}
-
-      # 日志
-      LOG_LEVEL: ${LOG_LEVEL:-6}
-      LOG_JSON: ${LOG_JSON:-false}
+    # 日志目录：镜像内置 config/log.yml 的 storageLocation 为 ../../../../logs/，
+    # 服务以 /aim-server/_output/bin/platforms/linux/amd64 为工作目录，解析结果为
+    # /aim-server/_output/logs；日志持久化在本目录 ./logs。不挂载配置文件。
+    volumes:
+      - ./logs:/aim-server/_output/logs
 
     # 10001(ws)/10002(api) 是内部服务端口，唯一对外入口是 nginx 的 https 域名，
     # 因此不向宿主机发布，只保留在 docker 网络内（nginx 用容器名访问）。
@@ -118,7 +66,7 @@ services:
     #   1) 发布到 0.0.0.0 时，端上会把 http://<内网IP>:10002 当成可用地址缓存下来，
     #      离开局域网就 no route to host，且绕过了 nginx 的 TLS 与 Host 分流；
     #   2) 改绑 127.0.0.1 会与本机 YunDetectService 占用的 127.0.0.1:10001 冲突。
-    # 需要在本机调试时用：docker exec -it prod-aim-server-api-01 sh（或 curl 127.0.0.1:10002 进容器内）。
+    # 需要在本机调试时用：docker exec -it <容器名> sh（或容器内 curl 127.0.0.1:10002）。
 
     # 依赖服务与 AIM 在同一台宿主机时使用 host.docker.internal；
     # 在其他机器时，请把 .env 中的地址改成对应 IP/域名。
@@ -126,7 +74,7 @@ services:
       - "host.docker.internal:host-gateway"
 
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 10002 || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null --timeout=3 http://127.0.0.1:10002/healthz || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5

@@ -118,15 +118,84 @@ func initConfig(configDir string) (*config.Postgres, *config.Redis, *config.Kafk
 	return postgresConfig, redisConfig, kafkaConfig, objectStorageConfig, discovery, nil
 }
 
+func configOnly(configDir string) error {
+	load := func(file string, target any) error {
+		return config.LoadConfig(filepath.Join(configDir, file), cmd.ConfigEnvPrefixMap[file], target)
+	}
+
+	var (
+		pg       = &config.Postgres{}
+		redisCfg = &config.Redis{}
+		kafkaCfg = &config.Kafka{}
+		objCfg   = &config.ObjectStorage{}
+		share    = &config.Share{}
+		rtcCfg   = &config.RTC{}
+		pushCfg  = &config.Push{}
+		cronCfg  = &config.CronTask{}
+		logCfg   = &config.Log{}
+		disc     = &config.Discovery{}
+	)
+	for _, item := range []struct {
+		file string
+		cfg  any
+	}{
+		{cmd.PostgresConfigFileName, pg},
+		{cmd.RedisConfigFileName, redisCfg},
+		{cmd.KafkaConfigFileName, kafkaCfg},
+		{cmd.ObjectStorageConfigFileName, objCfg},
+		{cmd.ShareFileName, share},
+		{cmd.AimRTCCfgFileName, rtcCfg},
+		{cmd.AimPushCfgFileName, pushCfg},
+		{cmd.AimCronTaskCfgFileName, cronCfg},
+		{cmd.LogConfigFileName, logCfg},
+		{cmd.DiscoveryConfigFilename, disc},
+	} {
+		if err := load(item.file, item.cfg); err != nil {
+			return err
+		}
+	}
+
+	secretState := func(v string) string {
+		if v == "" {
+			return "empty"
+		}
+		return "set"
+	}
+	fmt.Println("Config-only validation passed.")
+	fmt.Printf("Effective config: postgres=%s:%d/%s sslMode=%s password=%s\n",
+		pg.Host, pg.Port, pg.Database, pg.SSLMode, secretState(pg.Password))
+	fmt.Printf("Effective config: redis=%v mode=%s db=%d password=%s\n",
+		redisCfg.Address, redisCfg.RedisMode, redisCfg.DB, secretState(redisCfg.Password))
+	fmt.Printf("Effective config: kafka=%v tls=%v\n", kafkaCfg.Address, kafkaCfg.Tls.EnableTLS)
+	fmt.Printf("Effective config: objectStorage=%s bucket=%s accessKey=%s secretKey=%s\n",
+		objCfg.Endpoint, objCfg.Bucket, secretState(objCfg.AccessKeyID), secretState(objCfg.SecretAccessKey))
+	fmt.Printf("Effective config: log.level=%d log.json=%v log.storage=%s\n",
+		logCfg.RemainLogLevel, logCfg.IsJson, logCfg.StorageLocation)
+	fmt.Printf("Effective config: rtc.enable=%v rtc.livekitURL=%s rtc.secret=%s\n",
+		rtcCfg.Enable, rtcCfg.LiveKitURL, secretState(rtcCfg.LiveKitAPISecret))
+	fmt.Printf("Effective config: push.enable=%s cron.execute=%s share.secret=%s\n",
+		pushCfg.Enable, cronCfg.CronExecuteTime, secretState(share.Secret))
+	return nil
+}
+
 func main() {
 	var index int
 	var configDir string
+	var configOnlyMode bool
 	flag.IntVar(&index, "i", 0, "Index number")
+	flag.BoolVar(&configOnlyMode, "config-only", false, "Validate and print effective config without connecting to dependencies")
 	defaultConfigDir := filepath.Join("..", "..", "..", "..", "..", "config")
 	flag.StringVar(&configDir, "c", defaultConfigDir, "Configuration dir")
 	flag.Parse()
 
 	fmt.Printf("%s Index: %d, Config Path: %s\n", filepath.Base(os.Args[0]), index, configDir)
+
+	if configOnlyMode {
+		if err := configOnly(configDir); err != nil {
+			program.ExitWithError(err)
+		}
+		return
+	}
 
 	postgresConfig, redisConfig, kafkaConfig, objectStorageConfig, zookeeperConfig, err := initConfig(configDir)
 	if err != nil {

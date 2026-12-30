@@ -84,8 +84,9 @@ COPY --from=builder ${OUTPUT_DIR}/bin/tools/${TARGETOS}/${TARGETARCH}/check-comp
 COPY --from=builder /src/config $SERVER_DIR/config
 COPY --from=builder /src/start-config.yml $SERVER_DIR/start-config.yml
 
-# 镜像默认启动入口：把环境变量渲染成 YAML 配置后再拉起全部服务。
-# 这样 docker run --env-file .env <image> 一条命令即可启动，不需要挂载脚本或配置。
+# 镜像默认启动入口：校验配置后拉起全部服务；配置优先级为
+# 程序默认值 < /aim-server/config/*.yml（仓库根 config/ 打包进镜像） < ENV 环境变量。
+# 入口脚本不渲染或改写配置文件，Compose 不需要挂载 config。
 COPY deploy/standalone/entrypoint.sh /opt/aim/entrypoint.sh
 RUN chmod 0755 /opt/aim/entrypoint.sh
 
@@ -122,5 +123,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 # API 与 WebSocket Gateway
 EXPOSE 10002 10001
 
-# 默认入口自带配置渲染；传参数时脚本会直接 exec 该命令，便于排查。
+# 默认入口会先校验配置；传参数时脚本会直接 exec 该命令，便于排查。
 ENTRYPOINT ["/opt/aim/entrypoint.sh"]

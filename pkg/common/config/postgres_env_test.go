@@ -21,6 +21,7 @@ func TestPostgresEnvOverride(t *testing.T) {
 	t.Setenv("AIMENV_POSTGRES_SSL_MODE", "require")
 	t.Setenv("AIMENV_POSTGRES_MAX_OPEN_CONNS", "42")
 	t.Setenv("AIMENV_POSTGRES_DATABASE", "aim_env")
+	t.Setenv("AIMENV_POSTGRES_PASSWORD", "test-password")
 
 	var pg Postgres
 	assert.NoError(t, LoadConfig(path, "AIMENV_POSTGRES", &pg))

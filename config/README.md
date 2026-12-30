@@ -1,6 +1,10 @@
 ---
 title: 'AIM Configuration Files and Common Configuration Item Modifications Guide'
 
+> Configuration precedence is unified as: **program defaults < config files < ENV variables**. An empty/whitespace ENV value is treated as unset and keeps the config file value. See `docs/CONFIGURATION.md` and `deploy/standalone/README.md` for full deployment and Docker Compose instructions (this `config/` directory is packaged into the image at `/aim-server/config` during build; Compose no longer mounts config files and only passes required/optional ENV overrides). Full environment variable reference: `D:\temp\im\docs-aim\docs\deployment\environment-variables.md`.
+>
+> Production secrets (`share.yml#secret`, `postgres.yml#password`, `object-storage.yml#secretAccessKey`, LiveKit secrets) must be injected through ENV/Secrets and never committed to the repository or image.
+
 ## Configuration Files Explanation
 
 | Configuration File              | Description                                                  |
