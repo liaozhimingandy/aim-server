@@ -71,11 +71,17 @@ const (
 	// Time allowed to write a message to the peer.
 	writeWait = 10 * time.Second
 
+	// Web 端：服务端每 27s 主动 Ping，浏览器由网络栈自动回 Pong，30s 读超时保持不变。
 	// Time allowed to read the next pong message from the peer.
 	pongWait = 30 * time.Second
 
 	// Send pings to peer with this period. Must be less than pongWait.
 	pingPeriod = (pongWait * 9) / 10
+
+	// 原生端（Android/iOS/桌面）：客户端负责心跳，前台固定 120s，
+	// 后台 10 分钟后按 120→180→240→300s 自适应探测，最大间隔叠加 ±10% 抖动为 330s。
+	// 服务端读超时必须覆盖最大心跳并留出网络余量，与 SDK 的 pongWait=360s 保持一致。
+	nativePongWait = 360 * time.Second
 
 	// Maximum message size allowed from peer.
 	// 必须与 SDK 侧 internal/interaction/long_conn_mgr.go 的 maxMessageSize 保持一致：

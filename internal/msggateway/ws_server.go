@@ -538,13 +538,15 @@ func (ws *WsServer) wsHandler(w http.ResponseWriter, r *http.Request) {
 	log.ZDebug(connContext, "new conn", "token", connContext.GetToken())
 
 	var pingInterval time.Duration
+	readTimeout := nativePongWait
 	if connContext.GetPlatformID() == constant.WebPlatformID {
 		pingInterval = pingPeriod
+		readTimeout = pongWait
 	}
 
 	// Retrieve a client object from the client pool, reset its state, and associate it with the current WebSocket long connection
 	client := ws.clientPool.Get().(*Client)
-	client.ResetClient(connContext, NewWebSocketClientConn(conn, maxMessageSize, pongWait, pingInterval), ws)
+	client.ResetClient(connContext, NewWebSocketClientConn(conn, maxMessageSize, readTimeout, pingInterval), ws)
 
 	// Register the client with the server and start message processing
 	ws.registerChan <- client
